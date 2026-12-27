@@ -1,0 +1,85 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --color-canvas: #F8F7F4;
+  --color-surface: #FFFFFF;
+  --color-surface-alt: #F1EFEA;
+  --color-line: #E4E2DC;
+  --color-ink: #181A1F;
+  --color-muted: #5E6470;
+  --color-accent: #144A86;
+  --color-accent-hover: #0F3B6C;
+  --color-accent-soft: #EBF1F8;
+  --color-up: #15803D;
+  --color-up-soft: #ECF7F0;
+  --color-warn: #92400E;
+  --color-warn-soft: #FBF4E6;
+  --color-down: #B91C1C;
+  --color-down-soft: #FCEEEF;
+}
+
+.dark {
+  --color-canvas: #0F1216;
+  --color-surface: #161B22;
+  --color-surface-alt: #1C222B;
+  --color-line: #262C36;
+  --color-ink: #F0F2F5;
+  --color-muted: #9AA3B0;
+  --color-accent: #4D94E0;
+  --color-accent-hover: #6AA7E8;
+  --color-accent-soft: #17273A;
+  --color-up: #4ADE80;
+  --color-up-soft: #12271D;
+  --color-warn: #FBBF24;
+  --color-warn-soft: #2A2112;
+  --color-down: #F87171;
+  --color-down-soft: #2B1719;
+}
+
+@theme inline {
+  --color-canvas: var(--color-canvas);
+  --color-surface: var(--color-surface);
+  --color-surface-alt: var(--color-surface-alt);
+  --color-line: var(--color-line);
+  --color-ink: var(--color-ink);
+  --color-muted: var(--color-muted);
+  --color-accent: var(--color-accent);
+  --color-accent-hover: var(--color-accent-hover);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-up: var(--color-up);
+  --color-up-soft: var(--color-up-soft);
+  --color-warn: var(--color-warn);
+  --color-warn-soft: var(--color-warn-soft);
+  --color-down: var(--color-down);
+  --color-down-soft: var(--color-down-soft);
+
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
