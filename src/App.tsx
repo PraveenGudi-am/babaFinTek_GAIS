@@ -20,7 +20,8 @@ function normalizePath(raw: string): RoutePath {
     clean === '/login' ||
     clean === '/signup' ||
     clean === '/forgot-password' ||
-    clean === '/reset-password'
+    clean === '/reset-password' ||
+    clean === '/magic-login'
   ) {
     return clean;
   }
@@ -31,13 +32,13 @@ function AppRouter() {
   const { user, loading } = useAuth();
   const [path, setPath] = useState<RoutePath>(() => normalizePath(window.location.pathname));
   const [urlError, setUrlError] = useState(() => new URLSearchParams(window.location.search).get('err') || '');
-  const [resetToken, setResetToken] = useState(
+  const [tokenParam, setTokenParam] = useState(
     () => new URLSearchParams(window.location.search).get('token') || ''
   );
 
   const navigate = useCallback((next: RoutePath) => {
     setUrlError('');
-    setResetToken('');
+    setTokenParam('');
     if (window.location.pathname !== next || window.location.search) {
       window.history.pushState({}, '', next);
     }
@@ -50,13 +51,12 @@ function AppRouter() {
       setPath(normalizePath(window.location.pathname));
       const params = new URLSearchParams(window.location.search);
       setUrlError(params.get('err') || '');
-      setResetToken(params.get('token') || '');
+      setTokenParam(params.get('token') || '');
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Route guard handling once session finishes hydrating.
   let content;
   if (loading && (path === '/recommendations' || path === '/history' || path === '/admin')) {
     content = (
@@ -102,7 +102,9 @@ function AppRouter() {
   } else if (path === '/forgot-password') {
     content = <AuthPage mode="forgot" onNavigate={navigate} />;
   } else if (path === '/reset-password') {
-    content = <AuthPage mode="reset" resetToken={resetToken} onNavigate={navigate} />;
+    content = <AuthPage mode="reset" resetToken={tokenParam} onNavigate={navigate} />;
+  } else if (path === '/magic-login') {
+    content = <AuthPage mode="magic" magicToken={tokenParam} onNavigate={navigate} />;
   } else if (path === '/login') {
     content = user ? (
       <RecommendationsPage />

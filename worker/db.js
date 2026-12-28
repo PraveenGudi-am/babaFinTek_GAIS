@@ -22,6 +22,23 @@ export async function ensureSchema(env) {
         'expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT)'
     ),
     env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS email_otps (' +
+        'id TEXT PRIMARY KEY, email TEXT NOT NULL, code_hash TEXT NOT NULL, ' +
+        'token_hash TEXT UNIQUE NOT NULL, attempts INTEGER DEFAULT 0, ' +
+        'expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT)'
+    ),
+    env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS passkeys (' +
+        'id TEXT PRIMARY KEY, user_id TEXT NOT NULL, public_key_spki TEXT NOT NULL, ' +
+        'alg INTEGER NOT NULL, sign_count INTEGER DEFAULT 0, device_name TEXT, ' +
+        'created_at TEXT, last_used_at TEXT)'
+    ),
+    env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS webauthn_challenges (' +
+        'id TEXT PRIMARY KEY, challenge TEXT UNIQUE NOT NULL, user_id TEXT, ' +
+        'purpose TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT)'
+    ),
+    env.DB.prepare(
       'CREATE TABLE IF NOT EXISTS recommendations (' +
         'id TEXT PRIMARY KEY, symbol TEXT NOT NULL, name TEXT, sector TEXT, exchange TEXT, ' +
         'buy_low REAL, buy_high REAL, target REAL, stop_loss REAL, ltp REAL, ' +
@@ -34,6 +51,10 @@ export async function ensureSchema(env) {
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets (user_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_resets_expires ON password_resets (expires_at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_otps_email ON email_otps (email)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_otps_expires ON email_otps (expires_at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys (user_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_webauthn_exp ON webauthn_challenges (expires_at)'),
   ]);
 
   const migrations = [

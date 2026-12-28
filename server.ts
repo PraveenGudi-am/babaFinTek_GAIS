@@ -172,13 +172,86 @@ const users: UserRow[] = [
 
 const sessions = new Map<string, string>();
 const passwordResets = new Map<string, { id: string; user_id: string; token_hash: string; expires_at: string; used_at: string | null; created_at: string }>();
+const emailOtps = new Map<string, { id: string; email: string; code_hash: string; token_hash: string; attempts: number; expires_at: string; used_at: string | null; created_at: string }>();
+const previewPasskeys = new Map<string, { id: string; user_id: string; public_key_spki: string; alg: number; sign_count: number; device_name: string; created_at: string; last_used_at: string | null }>();
+const previewChallenges = new Map<string, { id: string; challenge: string; user_id: string | null; purpose: 'register' | 'login'; expires_at: string; used_at: string | null }>();
 const previewRateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 128;
 const RESET_TOKEN_MINUTES = 30;
+const EMAIL_OTP_MINUTES = 10;
+const OTP_MAX_ATTEMPTS = 5;
+const PASSKEY_CHALLENGE_MINUTES = 5;
 const FORGOT_GENERIC_MESSAGE =
   'If an account exists for that email address, a password reset link has been sent. Check your inbox and spam folder.';
+const OTP_GENERIC_MESSAGE =
+  'If that email address is reachable, we have sent a 6-digit sign-in code and a one-click link. Check your inbox and spam folder.';
+
+function generateOtpCode(): string {
+  const limit = Math.floor(0xffffffff / 1_000_000) * 1_000_000;
+  while (true) {
+    const val = crypto.randomBytes(4).readUInt32BE(0);
+    if (val < limit) return String(val % 1_000_000).padStart(6, '0');
+  }
+}
+
+function getReqOrigin(req: express.Request): string {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a, 'utf8');
+  const bBuf = Buffer.from(b, 'utf8');
+  if (aBuf.length !== bBuf.length) return false;
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+async function verifyTurnstileServer(token: unknown, remoteIp?: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const secret = String(process.env.TURNSTILE_SECRET_KEY || '').trim();
+  if (!secret) return { ok: true };
+  const responseToken = String(token || '').trim();
+  if (!responseToken) return { ok: false, error: 'Please complete the human verification check.' };
+  try {
+    const form = new URLSearchParams({ secret, response: responseToken });
+    if (remoteIp) form.set('remoteip', remoteIp);
+    const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+    });
+    const data = (await resp.json()) as { success?: boolean };
+    if (!resp.ok || !data?.success) {
+      return { ok: false, error: 'Human verification failed. Please retry the check.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Verification service unavailable. Please try again.' };
+  }
+}
+
+function derToRawEcdsa(derBytes: Buffer): Buffer | null {
+  if (derBytes.length === 64) return derBytes;
+  if (derBytes.length < 8 || derBytes[0] !== 0x30) return null;
+  let offset = 2;
+  if (derBytes[1] & 0x80) offset = 2 + (derBytes[1] & 0x7f);
+  if (derBytes[offset] !== 0x02) return null;
+  const rLen = derBytes[offset + 1];
+  const r = derBytes.subarray(offset + 2, offset + 2 + rLen);
+  offset = offset + 2 + rLen;
+  if (derBytes[offset] !== 0x02) return null;
+  const sLen = derBytes[offset + 1];
+  const s = derBytes.subarray(offset + 2, offset + 2 + sLen);
+  const rTrim = r[0] === 0 && r.length > 32 ? r.subarray(r.length - 32) : r;
+  const sTrim = s[0] === 0 && s.length > 32 ? s.subarray(s.length - 32) : s;
+  if (rTrim.length > 32 || sTrim.length > 32) return null;
+  const out = Buffer.alloc(64);
+  rTrim.copy(out, 32 - rTrim.length);
+  sTrim.copy(out, 64 - sTrim.length);
+  return out;
+}
 
 function isValidEmail(value: unknown): boolean {
   if (typeof value !== 'string') return false;
@@ -458,9 +531,9 @@ async function startServer() {
     next(err);
   });
 
-  // Reject cross-origin browser POSTs on API routes.
+  // Reject cross-origin browser mutations on API routes.
   app.use('/api', (req, res, next) => {
-    if (req.method === 'POST' && !isSameOriginReq(req)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !isSameOriginReq(req)) {
       res.status(403).json({ error: 'Cross-origin request rejected.' });
       return;
     }
@@ -472,10 +545,16 @@ async function startServer() {
   });
 
   app.get('/api/auth/me', (req, res) => {
+    const emailProvider = process.env.RESEND_API_KEY ? 'resend' : null;
     res.json({
       user: getSessionUser(req),
       googleEnabled: false,
-      passwordResetEnabled: Boolean(process.env.RESEND_API_KEY || process.env.BREVO_API_KEY),
+      microsoftEnabled: false,
+      appleEnabled: false,
+      passwordResetEnabled: Boolean(emailProvider),
+      emailOtpEnabled: Boolean(emailProvider),
+      emailProvider,
+      turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || null,
       previewMode: true,
     });
   });
@@ -507,10 +586,15 @@ async function startServer() {
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 
-  app.post('/api/auth/signup', (req, res) => {
+  app.post('/api/auth/signup', async (req, res) => {
     const ip = String(req.ip || req.socket.remoteAddress || 'local');
     if (!checkRateLimit(`signup:${ip}`, 30, 10 * 60_000)) {
       res.status(429).json({ error: 'Too many signup attempts. Please wait a few minutes.' });
+      return;
+    }
+    const turnstile = await verifyTurnstileServer(req.body?.turnstileToken, ip);
+    if (!turnstile.ok) {
+      res.status(400).json({ error: turnstile.error });
       return;
     }
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -604,11 +688,16 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/forgot-password', (req, res) => {
+  app.post('/api/auth/forgot-password', async (req, res) => {
     const ip = String(req.ip || req.socket.remoteAddress || 'local');
     const email = String(req.body?.email || '').trim().toLowerCase();
     if (!isValidEmail(email)) {
       res.status(400).json({ error: 'Enter a valid email address.' });
+      return;
+    }
+    const turnstile = await verifyTurnstileServer(req.body?.turnstileToken, ip);
+    if (!turnstile.ok) {
+      res.status(400).json({ error: turnstile.error });
       return;
     }
     if (!checkRateLimit(`forgot-ip:${ip}`, 30, 15 * 60_000)) {
@@ -709,6 +798,362 @@ async function startServer() {
     }
     setSessionCookie(req, res, '', 0);
     res.json({ ok: true, message: 'Password updated. Please sign in with your new password.' });
+  });
+
+  // Passwordless Magic Link / 6-digit Email OTP (preview mirrors Worker + adds preview-only testing output).
+  app.post('/api/auth/email-otp/request', async (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'local');
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Enter a valid email address.' });
+      return;
+    }
+    const turnstile = await verifyTurnstileServer(req.body?.turnstileToken, ip);
+    if (!turnstile.ok) {
+      res.status(400).json({ error: turnstile.error });
+      return;
+    }
+    if (!checkRateLimit(`otp-req-ip:${ip}`, 30, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+      return;
+    }
+    if (!checkRateLimit(`otp-req-email:${email}`, 8, 15 * 60_000)) {
+      res.json({ ok: true, message: OTP_GENERIC_MESSAGE });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const [k, r] of emailOtps.entries()) {
+      if (r.expires_at <= nowIso) emailOtps.delete(k);
+    }
+    for (const r of emailOtps.values()) {
+      if (r.email === email && !r.used_at) r.used_at = nowIso;
+    }
+
+    const otpCode = generateOtpCode();
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const id = crypto.randomBytes(12).toString('hex');
+    emailOtps.set(id, {
+      id,
+      email,
+      code_hash: sha256Hex(`${email}:${otpCode}`),
+      token_hash: sha256Hex(rawToken),
+      attempts: 0,
+      expires_at: new Date(Date.now() + EMAIL_OTP_MINUTES * 60_000).toISOString(),
+      used_at: null,
+      created_at: nowIso,
+    });
+
+    // Preview-only convenience fields; NEVER returned by the production Cloudflare Worker.
+    res.json({
+      ok: true,
+      message: OTP_GENERIC_MESSAGE,
+      previewOtpCode: otpCode,
+      previewMagicUrl: `/magic-login?token=${encodeURIComponent(rawToken)}`,
+    });
+  });
+
+  app.post('/api/auth/email-otp/verify', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'local');
+    if (!checkRateLimit(`otp-verify:${ip}`, 40, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many verification attempts. Please wait a few minutes.' });
+      return;
+    }
+    const rawToken = String(req.body?.token || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+    const nowIso = new Date().toISOString();
+
+    let row: { id: string; email: string; code_hash: string; token_hash: string; attempts: number; expires_at: string; used_at: string | null; created_at: string } | undefined;
+    if (rawToken) {
+      if (rawToken.length < 20) {
+        res.status(400).json({ error: 'This sign-in link is invalid or incomplete.' });
+        return;
+      }
+      const tokenHash = sha256Hex(rawToken);
+      row = [...emailOtps.values()].find((r) => r.token_hash === tokenHash);
+      if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+        res.status(400).json({ error: 'This sign-in link is invalid, expired, or already used.' });
+        return;
+      }
+    } else {
+      if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+        res.status(400).json({ error: 'Enter your email address and the 6-digit code.' });
+        return;
+      }
+      row = [...emailOtps.values()]
+        .filter((r) => r.email === email && !r.used_at)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+        res.status(400).json({ error: 'This code is invalid or has expired. Request a new one.' });
+        return;
+      }
+      if (row.attempts >= OTP_MAX_ATTEMPTS) {
+        row.used_at = nowIso;
+        res.status(400).json({ error: 'Too many incorrect attempts. Request a new sign-in code.' });
+        return;
+      }
+      if (!timingSafeEqualStr(sha256Hex(`${email}:${code}`), row.code_hash)) {
+        row.attempts += 1;
+        if (row.attempts >= OTP_MAX_ATTEMPTS) {
+          row.used_at = nowIso;
+          res.status(400).json({ error: 'Too many incorrect attempts. Request a new sign-in code.' });
+          return;
+        }
+        res.status(401).json({ error: 'Incorrect 6-digit code. Please check your email and try again.' });
+        return;
+      }
+    }
+
+    row.used_at = nowIso;
+    let user = users.find((u) => u.email === row!.email);
+    const isAdmin = previewAdminEmails.includes(row.email);
+    if (!user) {
+      user = {
+        id: crypto.randomBytes(8).toString('hex'),
+        email: row.email,
+        name: '',
+        password_hash: null,
+        provider: 'email-otp',
+        is_admin: isAdmin,
+        role: isAdmin ? 'admin' : 'member',
+      };
+      users.push(user);
+    } else if (isAdmin && !user.is_admin) {
+      user.is_admin = true;
+      user.role = 'admin';
+    }
+
+    const token = crypto.randomBytes(24).toString('hex');
+    sessions.set(token, user.id);
+    setSessionCookie(req, res, token);
+    res.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        provider: user.provider,
+        is_admin: user.is_admin,
+        role: user.role,
+      },
+    });
+  });
+
+  // Passkeys / WebAuthn endpoints (preview mirror using Node Web Crypto).
+  app.get('/api/auth/passkeys', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to manage passkeys.' });
+      return;
+    }
+    const list = [...previewPasskeys.values()]
+      .filter((p) => p.user_id === user.id)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((p) => ({ id: p.id, device_name: p.device_name, created_at: p.created_at, last_used_at: p.last_used_at }));
+    res.json({ passkeys: list });
+  });
+
+  app.delete('/api/auth/passkeys/:id', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to manage passkeys.' });
+      return;
+    }
+    const row = previewPasskeys.get(req.params.id);
+    if (row && row.user_id === user.id) previewPasskeys.delete(req.params.id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/passkey/register/options', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in before adding a passkey.' });
+      return;
+    }
+    const origin = getReqOrigin(req);
+    const rpId = new URL(origin).hostname;
+    const challenge = crypto.randomBytes(32).toString('base64url');
+    const id = crypto.randomBytes(12).toString('hex');
+    previewChallenges.set(id, {
+      id,
+      challenge,
+      user_id: user.id,
+      purpose: 'register',
+      expires_at: new Date(Date.now() + PASSKEY_CHALLENGE_MINUTES * 60_000).toISOString(),
+      used_at: null,
+    });
+    const excludeCredentials = [...previewPasskeys.values()]
+      .filter((p) => p.user_id === user.id)
+      .map((p) => ({ id: p.id, type: 'public-key' }));
+    res.json({
+      challenge,
+      rp: { name: 'BabaFintek Research', id: rpId },
+      user: {
+        id: Buffer.from(user.id, 'utf8').toString('base64url'),
+        name: user.email,
+        displayName: user.name || user.email,
+      },
+      pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+      timeout: PASSKEY_CHALLENGE_MINUTES * 60_000,
+      attestation: 'none',
+      excludeCredentials,
+    });
+  });
+
+  app.post('/api/auth/passkey/register/verify', async (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in before adding a passkey.' });
+      return;
+    }
+    const credentialId = String(req.body?.id || '').trim();
+    const deviceName = String(req.body?.deviceName || 'Passkey').trim().slice(0, 80) || 'Passkey';
+    const clientDataB64 = String(req.body?.response?.clientDataJSON || '').trim();
+    const authDataB64 = String(req.body?.response?.authenticatorData || '').trim();
+    const publicKeyB64 = String(req.body?.response?.publicKey || '').trim();
+    const alg = Number(req.body?.response?.publicKeyAlgorithm ?? -7);
+    if (!credentialId || !clientDataB64 || !authDataB64 || !publicKeyB64) {
+      res.status(400).json({ error: 'Incomplete passkey data returned by browser.' });
+      return;
+    }
+    try {
+      const origin = getReqOrigin(req);
+      const clientData = JSON.parse(Buffer.from(clientDataB64, 'base64url').toString('utf8'));
+      const authBytes = Buffer.from(authDataB64, 'base64url');
+      if (clientData.type !== 'webauthn.create' || clientData.origin !== origin || authBytes.length < 37) {
+        res.status(400).json({ error: 'Passkey origin or type verification failed.' });
+        return;
+      }
+      const chRow = [...previewChallenges.values()].find((c) => c.challenge === clientData.challenge);
+      if (!chRow || chRow.used_at || chRow.purpose !== 'register' || chRow.user_id !== user.id || new Date(chRow.expires_at).getTime() <= Date.now()) {
+        res.status(400).json({ error: 'Passkey challenge expired or invalid.' });
+        return;
+      }
+      const rpHash = sha256Hex(new URL(origin).hostname);
+      if (!timingSafeEqualStr(authBytes.subarray(0, 32).toString('hex'), rpHash) || (authBytes[32] & 0x01) === 0) {
+        res.status(400).json({ error: 'Passkey domain verification failed.' });
+        return;
+      }
+      chRow.used_at = new Date().toISOString();
+      const nowIso = chRow.used_at;
+      const signCount = authBytes.readUInt32BE(33);
+      previewPasskeys.set(credentialId, {
+        id: credentialId,
+        user_id: user.id,
+        public_key_spki: publicKeyB64,
+        alg,
+        sign_count: signCount,
+        device_name: deviceName,
+        created_at: nowIso,
+        last_used_at: null,
+      });
+      res.status(201).json({ ok: true, passkey: { id: credentialId, device_name: deviceName, created_at: nowIso } });
+    } catch {
+      res.status(400).json({ error: 'Could not verify passkey registration.' });
+    }
+  });
+
+  app.post('/api/auth/passkey/login/options', (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const origin = getReqOrigin(req);
+    const rpId = new URL(origin).hostname;
+    const challenge = crypto.randomBytes(32).toString('base64url');
+    const id = crypto.randomBytes(12).toString('hex');
+    previewChallenges.set(id, {
+      id,
+      challenge,
+      user_id: null,
+      purpose: 'login',
+      expires_at: new Date(Date.now() + PASSKEY_CHALLENGE_MINUTES * 60_000).toISOString(),
+      used_at: null,
+    });
+    let allowCredentials: { id: string; type: 'public-key' }[] = [];
+    if (email && isValidEmail(email)) {
+      const user = users.find((u) => u.email === email);
+      if (user) {
+        allowCredentials = [...previewPasskeys.values()]
+          .filter((p) => p.user_id === user.id)
+          .map((p) => ({ id: p.id, type: 'public-key' as const }));
+      }
+    }
+    res.json({ challenge, rpId, timeout: PASSKEY_CHALLENGE_MINUTES * 60_000, userVerification: 'preferred', allowCredentials });
+  });
+
+  app.post('/api/auth/passkey/login/verify', async (req, res) => {
+    const credentialId = String(req.body?.id || '').trim();
+    const clientDataB64 = String(req.body?.response?.clientDataJSON || '').trim();
+    const authDataB64 = String(req.body?.response?.authenticatorData || '').trim();
+    const sigB64 = String(req.body?.response?.signature || '').trim();
+    if (!credentialId || !clientDataB64 || !authDataB64 || !sigB64) {
+      res.status(400).json({ error: 'Incomplete passkey assertion.' });
+      return;
+    }
+    try {
+      const origin = getReqOrigin(req);
+      const clientRaw = Buffer.from(clientDataB64, 'base64url');
+      const clientData = JSON.parse(clientRaw.toString('utf8'));
+      const authBytes = Buffer.from(authDataB64, 'base64url');
+      const sigBytes = Buffer.from(sigB64, 'base64url');
+      if (clientData.type !== 'webauthn.get' || clientData.origin !== origin || authBytes.length < 37) {
+        res.status(400).json({ error: 'Passkey origin or type verification failed.' });
+        return;
+      }
+      const chRow = [...previewChallenges.values()].find((c) => c.challenge === clientData.challenge);
+      if (!chRow || chRow.used_at || chRow.purpose !== 'login' || new Date(chRow.expires_at).getTime() <= Date.now()) {
+        res.status(400).json({ error: 'Passkey challenge expired or invalid.' });
+        return;
+      }
+      const pk = previewPasskeys.get(credentialId);
+      if (!pk) {
+        res.status(401).json({ error: 'No matching passkey found.' });
+        return;
+      }
+      const rpHash = sha256Hex(new URL(origin).hostname);
+      if (!timingSafeEqualStr(authBytes.subarray(0, 32).toString('hex'), rpHash) || (authBytes[32] & 0x01) === 0) {
+        res.status(400).json({ error: 'Passkey domain verification failed.' });
+        return;
+      }
+      const signed = Buffer.concat([authBytes, crypto.createHash('sha256').update(clientRaw).digest()]);
+      const spki = Buffer.from(pk.public_key_spki, 'base64url');
+      const subtle = crypto.webcrypto.subtle;
+      let ok = false;
+      if (pk.alg === -7) {
+        const key = await subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+        const rawSig = derToRawEcdsa(sigBytes);
+        if (rawSig) ok = await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, rawSig, signed);
+      } else if (pk.alg === -257) {
+        const key = await subtle.importKey('spki', spki, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+        ok = await subtle.verify('RSASSA-PKCS1-v1_5', key, sigBytes, signed);
+      }
+      if (!ok) {
+        res.status(401).json({ error: 'Passkey signature verification failed.' });
+        return;
+      }
+      chRow.used_at = new Date().toISOString();
+      pk.last_used_at = chRow.used_at;
+      pk.sign_count = Math.max(pk.sign_count, authBytes.readUInt32BE(33));
+      const user = users.find((u) => u.id === pk.user_id);
+      if (!user) {
+        res.status(401).json({ error: 'Account not found.' });
+        return;
+      }
+      const token = crypto.randomBytes(24).toString('hex');
+      sessions.set(token, user.id);
+      setSessionCookie(req, res, token);
+      res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          provider: user.provider,
+          is_admin: user.is_admin,
+          role: user.role,
+        },
+      });
+    } catch {
+      res.status(400).json({ error: 'Could not verify passkey assertion.' });
+    }
   });
 
   app.post('/api/auth/logout', (req, res) => {

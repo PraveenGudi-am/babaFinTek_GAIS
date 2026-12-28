@@ -10,7 +10,10 @@ import {
 } from './config.js';
 import { ensureSchema, serializeRecommendation } from './db.js';
 import {
+  getActiveEmailProvider,
   getUser,
+  handleEmailOtpRequest,
+  handleEmailOtpVerify,
   handleForgotPassword,
   handleGoogleCallback,
   handleGoogleStart,
@@ -21,6 +24,22 @@ import {
   handleSignup,
   hasEmailProvider,
 } from './auth.js';
+import {
+  handleDeletePasskey,
+  handleListPasskeys,
+  handlePasskeyLoginOptions,
+  handlePasskeyLoginVerify,
+  handlePasskeyRegisterOptions,
+  handlePasskeyRegisterVerify,
+} from './passkeys.js';
+import {
+  handleAppleCallback,
+  handleAppleStart,
+  handleMicrosoftCallback,
+  handleMicrosoftStart,
+  isAppleEnabled,
+  isMicrosoftEnabled,
+} from './oauth.js';
 import {
   addMonths,
   evaluateOutcome,
@@ -328,19 +347,34 @@ export default {
         return json({ error: 'Database binding DB is not configured on this Worker.' }, 500);
       }
 
-      // Reject cross-origin browser POSTs to protect cookie-authenticated endpoints.
-      if (method === 'POST' && path.startsWith('/api/') && !isSameOrigin(request)) {
+      // Reject cross-origin browser mutations to protect cookie-authenticated endpoints.
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && path.startsWith('/api/') && !isSameOrigin(request)) {
         return json({ error: 'Cross-origin request rejected.' }, 403);
       }
 
       await ensureSchema(env);
       const user = await getUser(request, env);
       const googleEnabled = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+      const microsoftEnabled = isMicrosoftEnabled(env);
+      const appleEnabled = isAppleEnabled(env);
       const passwordResetEnabled = hasEmailProvider(env);
+      const emailOtpEnabled = hasEmailProvider(env);
+      const emailProvider = getActiveEmailProvider(env);
+      const turnstileSiteKey = env.TURNSTILE_SITE_KEY || null;
 
       // Auth endpoints
       if (path === '/api/auth/me' && method === 'GET') {
-        return json({ user, googleEnabled, passwordResetEnabled, previewMode: false });
+        return json({
+          user,
+          googleEnabled,
+          microsoftEnabled,
+          appleEnabled,
+          passwordResetEnabled,
+          emailOtpEnabled,
+          emailProvider,
+          turnstileSiteKey,
+          previewMode: false,
+        });
       }
       if (path === '/api/auth/signup' && method === 'POST') return handleSignup(request, env);
       if (path === '/api/auth/login' && method === 'POST') return handleLogin(request, env);
@@ -348,8 +382,27 @@ export default {
       if (path === '/api/auth/forgot-password' && method === 'POST') return handleForgotPassword(request, env);
       if (path === '/api/auth/reset-status' && method === 'GET') return handleResetStatus(request, env);
       if (path === '/api/auth/reset-password' && method === 'POST') return handleResetPassword(request, env);
+
+      // Passwordless Magic Link / 6-digit Email OTP endpoints
+      if (path === '/api/auth/email-otp/request' && method === 'POST') return handleEmailOtpRequest(request, env);
+      if (path === '/api/auth/email-otp/verify' && method === 'POST') return handleEmailOtpVerify(request, env);
+
+      // Passkeys / WebAuthn endpoints
+      if (path === '/api/auth/passkeys' && method === 'GET') return handleListPasskeys(user, env);
+      const delPkMatch = path.match(/^\/api\/auth\/passkeys\/([^/]+)$/);
+      if (delPkMatch && method === 'DELETE') return handleDeletePasskey(decodeURIComponent(delPkMatch[1]), user, env);
+      if (path === '/api/auth/passkey/register/options' && method === 'POST') return handlePasskeyRegisterOptions(request, user, env);
+      if (path === '/api/auth/passkey/register/verify' && method === 'POST') return handlePasskeyRegisterVerify(request, user, env);
+      if (path === '/api/auth/passkey/login/options' && method === 'POST') return handlePasskeyLoginOptions(request, env);
+      if (path === '/api/auth/passkey/login/verify' && method === 'POST') return handlePasskeyLoginVerify(request, env);
+
+      // Social OAuth endpoints
       if (path === '/auth/google' && method === 'GET') return handleGoogleStart(request, env);
       if (path === '/auth/google/callback' && method === 'GET') return handleGoogleCallback(request, env);
+      if (path === '/auth/microsoft' && method === 'GET') return handleMicrosoftStart(request, env);
+      if (path === '/auth/microsoft/callback' && method === 'GET') return handleMicrosoftCallback(request, env);
+      if (path === '/auth/apple' && method === 'GET') return handleAppleStart(request, env);
+      if (path === '/auth/apple/callback' && method === 'POST') return handleAppleCallback(request, env);
 
       // Member endpoints
       if (path === '/api/recommendations' && method === 'GET') {

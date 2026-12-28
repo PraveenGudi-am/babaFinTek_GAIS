@@ -1,10 +1,14 @@
 import {
   COOKIE_NAME,
+  EMAIL_OTP_MINUTES,
+  OTP_MAX_ATTEMPTS,
   PBKDF2_ITERATIONS,
   RESET_TOKEN_MINUTES,
   SESSION_DAYS,
   b64,
   checkRateLimit,
+  clientIpKey,
+  generateOtpCode,
   isValidEmail,
   json,
   newId,
@@ -17,11 +21,15 @@ import {
   sha256Hex,
   timingSafeEqualStr,
   validatePassword,
+  verifyTurnstile,
 } from './config.js';
 import { serializeUser } from './db.js';
 
 const FORGOT_GENERIC_MESSAGE =
   'If an account exists for that email address, a password reset link has been sent. Check your inbox and spam folder.';
+
+const OTP_GENERIC_MESSAGE =
+  'If that email address is reachable, we have sent a 6-digit sign-in code and a one-click link. Check your inbox and spam folder.';
 
 export function adminEmails(env) {
   return String(env.ADMIN_EMAILS || '')
@@ -35,15 +43,20 @@ export function isAdminEmail(env, email) {
 }
 
 export function hasEmailProvider(env) {
-  return Boolean(env?.RESEND_API_KEY || env?.BREVO_API_KEY);
+  return Boolean(env?.RESEND_API_KEY);
 }
 
-function clientIpKey(request) {
-  return (
-    request.headers.get('CF-Connecting-IP') ||
-    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
-    'unknown'
-  );
+export function getActiveEmailProvider(env) {
+  if (env?.RESEND_API_KEY) return 'resend';
+  return null;
+}
+
+function escapeHtmlAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 export async function hashPassword(password) {
@@ -120,51 +133,12 @@ export async function createSession(env, userId) {
   return token;
 }
 
-function parseSender(rawFrom) {
-  const fallback = { name: 'BabaFintek Research', email: 'no-reply@babafintek.com' };
-  const from = String(rawFrom || '').trim();
-  if (!from) return fallback;
-  const m = from.match(/^(.*)<([^>]+)>$/);
-  if (m) {
-    return { name: m[1].trim().replace(/^["']|["']$/g, '') || fallback.name, email: m[2].trim() };
-  }
-  return { name: fallback.name, email: from };
-}
-
 /**
- * Sends a password reset email via HTTP email API (Resend or Brevo).
- * Cloudflare Workers cannot open raw SMTP sockets.
- * Never logs or returns API keys or reset tokens.
+ * Optional HTTP email dispatcher (currently supports Resend when configured).
+ * Never logs or returns API keys or secret tokens.
  */
-export async function sendResetEmail(env, toEmail, resetUrl) {
+async function sendTransactionalEmail(env, { toEmail, subject, textBody, htmlBody }) {
   const fromHeader = String(env?.EMAIL_FROM || 'BabaFintek Research <no-reply@babafintek.com>').trim();
-  const subject = 'Reset your BabaFintek Research password';
-  const textBody = [
-    'Hello,',
-    '',
-    'We received a request to reset the password for your BabaFintek Research account.',
-    `Use the link below within ${RESET_TOKEN_MINUTES} minutes to set a new password:`,
-    '',
-    resetUrl,
-    '',
-    'If you did not request this, you can safely ignore this email. Your account remains unchanged.',
-    '',
-    '— BabaFintek Research',
-  ].join('\n');
-
-  const safeHref = resetUrl
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-  const htmlBody =
-    '<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#181A1F;max-width:520px">' +
-    '<h2 style="margin:0 0 12px;font-weight:600">Reset your password</h2>' +
-    `<p>We received a request to reset the password for your BabaFintek Research account. Click the button below within ${RESET_TOKEN_MINUTES} minutes to choose a new password:</p>` +
-    `<p style="margin:24px 0"><a href="${safeHref}" style="background:#144A86;color:#ffffff;padding:11px 20px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Choose new password</a></p>` +
-    `<p style="font-size:12px;color:#5E6470">Or copy this link into your browser:<br>${safeHref}</p>` +
-    '<p style="font-size:12px;color:#5E6470;margin-top:20px">If you did not request this reset, you can safely ignore this email.</p>' +
-    '</div>';
 
   if (env?.RESEND_API_KEY) {
     try {
@@ -189,36 +163,71 @@ export async function sendResetEmail(env, toEmail, resetUrl) {
     }
   }
 
-  if (env?.BREVO_API_KEY) {
-    try {
-      const sender = parseSender(fromHeader);
-      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
-        method: 'POST',
-        headers: {
-          'api-key': env.BREVO_API_KEY,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          sender,
-          to: [{ email: toEmail }],
-          subject,
-          textContent: textBody,
-          htmlContent: htmlBody,
-        }),
-      });
-      if (!resp.ok) return { sent: false, provider: 'brevo', reason: 'provider_error' };
-      return { sent: true, provider: 'brevo' };
-    } catch {
-      return { sent: false, provider: 'brevo', reason: 'network_error' };
-    }
-  }
-
   return { sent: false, provider: null, reason: 'not_configured' };
 }
 
+export async function sendResetEmail(env, toEmail, resetUrl) {
+  const safeHref = escapeHtmlAttr(resetUrl);
+  return sendTransactionalEmail(env, {
+    toEmail,
+    subject: 'Reset your BabaFintek Research password',
+    textBody: [
+      'Hello,',
+      '',
+      'We received a request to reset the password for your BabaFintek Research account.',
+      `Use the link below within ${RESET_TOKEN_MINUTES} minutes to set a new password:`,
+      '',
+      resetUrl,
+      '',
+      'If you did not request this, you can safely ignore this email. Your account remains unchanged.',
+      '',
+      '— BabaFintek Research',
+    ].join('\n'),
+    htmlBody:
+      '<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#181A1F;max-width:520px">' +
+      '<h2 style="margin:0 0 12px;font-weight:600">Reset your password</h2>' +
+      `<p>We received a request to reset the password for your BabaFintek Research account. Click the button below within ${RESET_TOKEN_MINUTES} minutes to choose a new password:</p>` +
+      `<p style="margin:24px 0"><a href="${safeHref}" style="background:#144A86;color:#ffffff;padding:11px 20px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Choose new password</a></p>` +
+      `<p style="font-size:12px;color:#5E6470">Or copy this link into your browser:<br>${safeHref}</p>` +
+      '<p style="font-size:12px;color:#5E6470;margin-top:20px">If you did not request this reset, you can safely ignore this email.</p>' +
+      '</div>',
+  });
+}
+
+export async function sendEmailOtp(env, toEmail, otpCode, magicUrl) {
+  const safeHref = escapeHtmlAttr(magicUrl);
+  const safeCode = escapeHtmlAttr(otpCode);
+  return sendTransactionalEmail(env, {
+    toEmail,
+    subject: `${otpCode} is your BabaFintek Research sign-in code`,
+    textBody: [
+      'Hello,',
+      '',
+      `Your 6-digit sign-in code is: ${otpCode}`,
+      '',
+      'Or click this one-click sign-in link:',
+      magicUrl,
+      '',
+      `Both expire in ${EMAIL_OTP_MINUTES} minutes and can only be used once.`,
+      'If you did not request this sign-in email, you can safely ignore it.',
+      '',
+      '— BabaFintek Research',
+    ].join('\n'),
+    htmlBody:
+      '<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#181A1F;max-width:520px">' +
+      '<h2 style="margin:0 0 12px;font-weight:600">Sign in to BabaFintek Research</h2>' +
+      `<p>Enter this 6-digit code (valid for ${EMAIL_OTP_MINUTES} minutes):</p>` +
+      `<p style="margin:18px 0;font-family:ui-monospace,monospace;font-size:28px;font-weight:700;letter-spacing:0.2em;color:#144A86">${safeCode}</p>` +
+      `<p>Or sign in directly with one click:</p>` +
+      `<p style="margin:20px 0"><a href="${safeHref}" style="background:#144A86;color:#ffffff;padding:11px 20px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Sign in now</a></p>` +
+      '<p style="font-size:12px;color:#5E6470;margin-top:20px">If you did not request this email, you can safely ignore it.</p>' +
+      '</div>',
+  });
+}
+
 export async function handleSignup(request, env) {
-  const rl = checkRateLimit(`signup:${clientIpKey(request)}`, 15, 10 * 60_000);
+  const ip = clientIpKey(request);
+  const rl = checkRateLimit(`signup:${ip}`, 15, 10 * 60_000);
   if (!rl.allowed) {
     return json(
       { error: 'Too many signup attempts. Please wait a few minutes and try again.' },
@@ -228,6 +237,9 @@ export async function handleSignup(request, env) {
   }
 
   const body = await readBody(request);
+  const turnstile = await verifyTurnstile(env, body?.turnstileToken, ip);
+  if (!turnstile.ok) return json({ error: turnstile.error }, 400);
+
   const name = String(body?.name || '').trim().slice(0, 120);
   const email = String(body?.email || '').trim().toLowerCase();
   const password = typeof body?.password === 'string' ? body.password : '';
@@ -281,7 +293,7 @@ export async function handleLogin(request, env) {
   }
   if (!row.password_hash) {
     return json(
-      { error: 'This account uses Google sign-in. Use Continue with Google, or use Forgot password to set an email password.' },
+      { error: 'This account does not have a password yet. Use Magic Link / Email Code, Passkey, social sign-in, or Forgot password to set one.' },
       401
     );
   }
@@ -306,7 +318,8 @@ export async function handleLogin(request, env) {
   );
 }
 
-export async function handleForgotPassword(request, env) {
+export async function handleEmailOtpRequest(request, env) {
+  const ip = clientIpKey(request);
   const body = await readBody(request);
   const email = String(body?.email || '').trim().toLowerCase();
 
@@ -314,10 +327,157 @@ export async function handleForgotPassword(request, env) {
     return json({ error: 'Enter a valid email address.' }, 400);
   }
 
-  const rlIp = checkRateLimit(`forgot-ip:${clientIpKey(request)}`, 20, 15 * 60_000);
+  const turnstile = await verifyTurnstile(env, body?.turnstileToken, ip);
+  if (!turnstile.ok) return json({ error: turnstile.error }, 400);
+
+  const rlIp = checkRateLimit(`otp-req-ip:${ip}`, 20, 15 * 60_000);
+  const rlEmail = checkRateLimit(`otp-req-email:${email}`, 5, 15 * 60_000);
+  if (!rlIp.allowed) {
+    return json({ error: 'Too many requests. Please wait a few minutes and try again.' }, 429);
+  }
+  if (!rlEmail.allowed) {
+    return json({ ok: true, message: OTP_GENERIC_MESSAGE }, 200);
+  }
+
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('DELETE FROM email_otps WHERE expires_at <= ?').bind(nowIso).run();
+  await env.DB.prepare('UPDATE email_otps SET used_at = ? WHERE email = ? AND used_at IS NULL')
+    .bind(nowIso, email)
+    .run();
+
+  const otpCode = generateOtpCode();
+  const rawToken = newToken();
+  const codeHash = await sha256Hex(`${email}:${otpCode}`);
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAt = new Date(Date.now() + EMAIL_OTP_MINUTES * 60_000).toISOString();
+
+  await env.DB.prepare(
+    'INSERT INTO email_otps (id, email, code_hash, token_hash, attempts, expires_at, created_at) VALUES (?,?,?,?,?,?,?)'
+  )
+    .bind(newId(), email, codeHash, tokenHash, 0, expiresAt, nowIso)
+    .run();
+
+  const origin = resolveAppOrigin(request, env);
+  const magicUrl = `${origin}/magic-login?token=${encodeURIComponent(rawToken)}`;
+  const result = await sendEmailOtp(env, email, otpCode, magicUrl);
+  if (!result.sent) {
+    console.warn(`Email OTP not delivered (reason=${result.reason}, provider=${result.provider || 'none'}).`);
+  }
+
+  return json({ ok: true, message: OTP_GENERIC_MESSAGE }, 200);
+}
+
+export async function handleEmailOtpVerify(request, env) {
+  const ip = clientIpKey(request);
+  const rl = checkRateLimit(`otp-verify:${ip}`, 30, 15 * 60_000);
+  if (!rl.allowed) {
+    return json({ error: 'Too many verification attempts. Please wait a few minutes.' }, 429);
+  }
+
+  const body = await readBody(request);
+  const rawToken = String(body?.token || '').trim();
+  const email = String(body?.email || '').trim().toLowerCase();
+  const code = String(body?.code || '').replace(/\s+/g, '');
+
+  const nowIso = new Date().toISOString();
+  let row = null;
+
+  if (rawToken) {
+    if (rawToken.length < 20) {
+      return json({ error: 'This sign-in link is invalid or incomplete.' }, 400);
+    }
+    const tokenHash = await sha256Hex(rawToken);
+    row = await env.DB.prepare('SELECT * FROM email_otps WHERE token_hash = ?').bind(tokenHash).first();
+    if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      return json({ error: 'This sign-in link is invalid, expired, or already used. Request a new code.' }, 400);
+    }
+  } else {
+    if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+      return json({ error: 'Enter your email address and the 6-digit code from your inbox.' }, 400);
+    }
+    row = await env.DB.prepare(
+      'SELECT * FROM email_otps WHERE email = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(email)
+      .first();
+
+    if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+      return json({ error: 'This code is invalid or has expired. Request a new one.' }, 400);
+    }
+    const attempts = Number(row.attempts || 0);
+    if (attempts >= OTP_MAX_ATTEMPTS) {
+      await env.DB.prepare('UPDATE email_otps SET used_at = ? WHERE id = ?').bind(nowIso, row.id).run();
+      return json({ error: 'Too many incorrect attempts. Request a new sign-in code.' }, 400);
+    }
+
+    const expectedHash = await sha256Hex(`${email}:${code}`);
+    if (!timingSafeEqualStr(expectedHash, row.code_hash)) {
+      const nextAttempts = attempts + 1;
+      if (nextAttempts >= OTP_MAX_ATTEMPTS) {
+        await env.DB.prepare('UPDATE email_otps SET attempts = ?, used_at = ? WHERE id = ?')
+          .bind(nextAttempts, nowIso, row.id)
+          .run();
+        return json({ error: 'Too many incorrect attempts. Request a new sign-in code.' }, 400);
+      }
+      await env.DB.prepare('UPDATE email_otps SET attempts = ? WHERE id = ?')
+        .bind(nextAttempts, row.id)
+        .run();
+      return json({ error: 'Incorrect 6-digit code. Please check your email and try again.' }, 401);
+    }
+  }
+
+  // Atomically claim the OTP/magic link so concurrent replays cannot both succeed.
+  const claim = await env.DB.prepare('UPDATE email_otps SET used_at = ? WHERE id = ? AND used_at IS NULL')
+    .bind(nowIso, row.id)
+    .run();
+  if (claim?.meta && typeof claim.meta.changes === 'number' && claim.meta.changes === 0) {
+    return json({ error: 'This sign-in code or link was already used.' }, 400);
+  }
+
+  const verifiedEmail = String(row.email).trim().toLowerCase();
+  let userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(verifiedEmail).first();
+  const isAdmin = isAdminEmail(env, verifiedEmail) ? 1 : 0;
+
+  if (!userRow) {
+    const id = newId();
+    const role = isAdmin ? 'admin' : 'member';
+    await env.DB.prepare(
+      'INSERT INTO users (id, email, name, password_hash, provider, is_admin, role, created_at) VALUES (?,?,?,?,?,?,?,?)'
+    )
+      .bind(id, verifiedEmail, '', null, 'email-otp', isAdmin, role, nowIso)
+      .run();
+    userRow = { id, email: verifiedEmail, name: '', provider: 'email-otp', is_admin: isAdmin, role };
+  } else if (isAdmin && !Number(userRow.is_admin)) {
+    await env.DB.prepare('UPDATE users SET is_admin = 1, role = ? WHERE id = ?')
+      .bind('admin', userRow.id)
+      .run();
+    userRow = { ...userRow, is_admin: 1, role: 'admin' };
+  }
+
+  const sid = await createSession(env, userRow.id);
+  const isHttps = new URL(request.url).protocol === 'https:';
+  return json(
+    { user: serializeUser(userRow) },
+    200,
+    { 'Set-Cookie': sessionCookie(sid, SESSION_DAYS * 86400, isHttps) }
+  );
+}
+
+export async function handleForgotPassword(request, env) {
+  const ip = clientIpKey(request);
+  const body = await readBody(request);
+  const email = String(body?.email || '').trim().toLowerCase();
+
+  if (!isValidEmail(email)) {
+    return json({ error: 'Enter a valid email address.' }, 400);
+  }
+
+  const turnstile = await verifyTurnstile(env, body?.turnstileToken, ip);
+  if (!turnstile.ok) return json({ error: turnstile.error }, 400);
+
+  const rlIp = checkRateLimit(`forgot-ip:${ip}`, 20, 15 * 60_000);
   const rlEmail = checkRateLimit(`forgot-email:${email}`, 5, 15 * 60_000);
   if (!rlIp.allowed || !rlEmail.allowed) {
-    // Still return generic 200 to prevent enumeration via rate-limit probing on single emails.
     if (!rlIp.allowed) {
       return json({ error: 'Too many requests. Please wait a few minutes and try again.' }, 429);
     }
@@ -329,7 +489,6 @@ export async function handleForgotPassword(request, env) {
 
   const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
   if (user) {
-    // Invalidate any prior unused reset links for this user.
     await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
       .bind(nowIso, user.id)
       .run();
@@ -352,7 +511,6 @@ export async function handleForgotPassword(request, env) {
     }
   }
 
-  // Always return the exact same response to prevent email enumeration.
   return json({ ok: true, message: FORGOT_GENERIC_MESSAGE }, 200);
 }
 
@@ -423,7 +581,6 @@ export async function handleResetPassword(request, env) {
     .bind(nowIso, row.user_id)
     .run();
 
-  // Revoke all existing sessions so stolen cookies stop working immediately.
   await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?')
     .bind(row.user_id)
     .run();
@@ -448,14 +605,15 @@ export async function handleLogout(request, env) {
 export function handleGoogleStart(request, env) {
   const url = new URL(request.url);
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-    return redirect('/login?err=' + encodeURIComponent('Google sign-in is not configured yet. Use email and password.'));
+    return redirect('/login?err=' + encodeURIComponent('Google sign-in is not configured yet. Use email and password or email code.'));
   }
+  const origin = resolveAppOrigin(request, env);
   const state = newToken();
   const authUrl =
     'https://accounts.google.com/o/oauth2/v2/auth?' +
     new URLSearchParams({
       client_id: env.GOOGLE_CLIENT_ID,
-      redirect_uri: `${url.origin}/auth/google/callback`,
+      redirect_uri: `${origin}/auth/google/callback`,
       response_type: 'code',
       scope: 'openid email profile',
       state,
@@ -473,11 +631,12 @@ export async function handleGoogleCallback(request, env) {
   const state = url.searchParams.get('state');
   const cookies = parseCookies(request);
 
-  if (!code || !state || cookies.bf_state !== state) {
+  if (!code || !state || !cookies.bf_state || !timingSafeEqualStr(cookies.bf_state, state)) {
     return redirect('/login?err=' + encodeURIComponent('Google sign-in could not be verified. Please try again.'));
   }
 
   try {
+    const origin = resolveAppOrigin(request, env);
     const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -485,7 +644,7 @@ export async function handleGoogleCallback(request, env) {
         code,
         client_id: env.GOOGLE_CLIENT_ID,
         client_secret: env.GOOGLE_CLIENT_SECRET,
-        redirect_uri: `${url.origin}/auth/google/callback`,
+        redirect_uri: `${origin}/auth/google/callback`,
         grant_type: 'authorization_code',
       }),
     });

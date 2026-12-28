@@ -10,6 +10,9 @@ export const PBKDF2_ITERATIONS = 100000;
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
 export const RESET_TOKEN_MINUTES = 30;
+export const EMAIL_OTP_MINUTES = 10;
+export const OTP_MAX_ATTEMPTS = 5;
+export const PASSKEY_CHALLENGE_MINUTES = 5;
 
 export const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -199,6 +202,75 @@ export function b64(bytes) {
 
 export function b64url(bytes) {
   return b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function b64urlDecode(input) {
+  const clean = String(input || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = clean.length % 4 === 0 ? '' : '='.repeat(4 - (clean.length % 4));
+  const binary = atob(clean + pad);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Generates an unbiased 6-digit numeric OTP using Web Crypto rejection sampling.
+ */
+export function generateOtpCode() {
+  const limit = Math.floor(0xffffffff / 1_000_000) * 1_000_000;
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) {
+      return String(buf[0] % 1_000_000).padStart(6, '0');
+    }
+  }
+}
+
+export function clientIpKey(request) {
+  return (
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown'
+  );
+}
+
+/**
+ * Verifies a Cloudflare Turnstile response token on the server.
+ * When TURNSTILE_SECRET_KEY is not configured, verification is skipped cleanly.
+ */
+export async function verifyTurnstile(env, token, remoteIp) {
+  const secret = String(env?.TURNSTILE_SECRET_KEY || '').trim();
+  if (!secret) return { ok: true, skipped: true };
+
+  const responseToken = String(token || '').trim();
+  if (!responseToken) {
+    return { ok: false, error: 'Please complete the human verification check.' };
+  }
+
+  try {
+    const form = new URLSearchParams({
+      secret,
+      response: responseToken,
+    });
+    if (remoteIp && remoteIp !== 'unknown') form.set('remoteip', remoteIp);
+
+    const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+    });
+    if (!resp.ok) {
+      return { ok: false, error: 'Verification service unavailable. Please try again.' };
+    }
+    const data = await resp.json();
+    if (!data?.success) {
+      return { ok: false, error: 'Human verification failed. Please retry the check.' };
+    }
+    return { ok: true, skipped: false };
+  } catch {
+    return { ok: false, error: 'Could not verify the security check. Please try again.' };
+  }
 }
 
 export function parseCookies(request) {

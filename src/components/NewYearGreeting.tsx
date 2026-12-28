@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 
 const DURATION_MS = 5000;
-const STORAGE_KEY = 'bf_ny2025_seen';
+const STORAGE_KEY = 'bf_ny2027_seen';
 
 type Particle = {
   x: number;
@@ -42,7 +42,7 @@ function markGreetingSeen() {
 }
 
 /**
- * 5-second animated New Year 2025 greeting shown once per browser session.
+ * 5-second animated New Year 2027 greeting shown once per browser session.
  * Uses a lightweight Canvas 2D fireworks animation with reduced-motion fallback.
  */
 export function NewYearGreeting() {
@@ -246,7 +246,7 @@ export function NewYearGreeting() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="New Year 2025 Greeting"
+      aria-label="New Year 2027 Greeting"
       className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0C121E] transition-opacity duration-300 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
@@ -274,11 +274,11 @@ export function NewYearGreeting() {
 
         <h2 className="mt-5 font-display text-4xl sm:text-6xl font-medium tracking-tight text-white leading-[1.1]">
           Happy and Prosperous
-          <span className="block mt-2 text-[#F5D08A] tabular-nums">New Year 2025</span>
+          <span className="block mt-2 text-[#F5D08A] tabular-nums">New Year 2027</span>
         </h2>
 
         <p className="mt-5 text-sm sm:text-base text-white/80 max-w-md mx-auto leading-relaxed">
-          Wishing you and your family clarity, good health, and disciplined long-term investing.
+          Wishing you and your family good health, wealth, prosperity, and disciplined long-term investing.
         </p>
 
         <div className="mt-8 w-56 mx-auto">

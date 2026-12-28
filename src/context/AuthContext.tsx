@@ -6,11 +6,17 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   googleEnabled: boolean;
+  microsoftEnabled: boolean;
+  appleEnabled: boolean;
   passwordResetEnabled: boolean;
+  emailOtpEnabled: boolean;
+  emailProvider: 'resend' | null;
+  turnstileSiteKey: string | null;
   previewMode: boolean;
   refresh: () => Promise<void>;
+  setSessionUser: (user: User | null) => void;
   login: (email: string, password: string) => Promise<User>;
-  signup: (name: string, email: string, password: string) => Promise<User>;
+  signup: (name: string, email: string, password: string, turnstileToken?: string) => Promise<User>;
   previewLogin: (role: 'admin' | 'member') => Promise<User>;
   logout: () => Promise<void>;
 };
@@ -21,16 +27,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [microsoftEnabled, setMicrosoftEnabled] = useState(false);
+  const [appleEnabled, setAppleEnabled] = useState(false);
   const [passwordResetEnabled, setPasswordResetEnabled] = useState(false);
+  const [emailOtpEnabled, setEmailOtpEnabled] = useState(false);
+  const [emailProvider, setEmailProvider] = useState<'resend' | null>(null);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const data = await api.me();
       setUser(data.user);
-      setGoogleEnabled(data.googleEnabled);
+      setGoogleEnabled(Boolean(data.googleEnabled));
+      setMicrosoftEnabled(Boolean(data.microsoftEnabled));
+      setAppleEnabled(Boolean(data.appleEnabled));
       setPasswordResetEnabled(Boolean(data.passwordResetEnabled));
-      setPreviewMode(data.previewMode);
+      setEmailOtpEnabled(Boolean(data.emailOtpEnabled));
+      setEmailProvider(data.emailProvider || null);
+      setTurnstileSiteKey(data.turnstileSiteKey || null);
+      setPreviewMode(Boolean(data.previewMode));
     } catch {
       setUser(null);
     } finally {
@@ -52,8 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   };
 
-  const signup = async (name: string, email: string, password: string) => {
-    const res = await api.signup(name, email, password);
+  const signup = async (name: string, email: string, password: string, turnstileToken?: string) => {
+    const res = await api.signup(name, email, password, turnstileToken);
     setUser(res.user);
     return res.user;
   };
@@ -75,9 +91,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         googleEnabled,
+        microsoftEnabled,
+        appleEnabled,
         passwordResetEnabled,
+        emailOtpEnabled,
+        emailProvider,
+        turnstileSiteKey,
         previewMode,
         refresh,
+        setSessionUser: setUser,
         login,
         signup,
         previewLogin,

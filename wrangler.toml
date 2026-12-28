@@ -18,23 +18,46 @@ run_worker_first = ["/api/*", "/auth/*", "/robots.txt"]
 [vars]
 # Comma-separated list of emails that get admin access.
 ADMIN_EMAILS = "avinashbarai@gmail.com,gudi.praveen@gmail.com"
+APP_URL = "https://babafintek.com"
+# Optional public Cloudflare Turnstile site key (add TURNSTILE_SECRET_KEY via wrangler secret put)
+# TURNSTILE_SITE_KEY = "0x4AAAAAAA..."
+# Optional Microsoft tenant ("common" supports Outlook/Hotmail + work/school accounts)
+# MICROSOFT_TENANT = "common"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "babafintek-research"
 database_id = "bb36019c-9c63-47f8-85ab-52352b04ae80"
 
-# Google sign-in (optional). Add these as secrets, not vars:
-#   wrangler secret put GOOGLE_CLIENT_ID
-#   wrangler secret put GOOGLE_CLIENT_SECRET
-# Authorised redirect URI: https://babafintek.com/auth/google/callback
-
-# Password reset email delivery (optional, required for live forgot-password emails).
-# Cloudflare Workers cannot use SMTP; configure EITHER Resend OR Brevo (EU/GDPR-friendly):
-#   wrangler secret put RESEND_API_KEY
-#   # or: wrangler secret put BREVO_API_KEY
-#   wrangler secret put EMAIL_FROM    # e.g. "BabaFintek Research <no-reply@babafintek.com>"
-# Verify SPF/DKIM DNS records for babafintek.com in Cloudflare DNS.
+# ---------------------------------------------------------------------------
+# Secrets (never commit values; add via `wrangler secret put <NAME>` or
+# Cloudflare Dashboard -> Workers -> babafintek-gais -> Settings -> Variables)
+# ---------------------------------------------------------------------------
+#
+# 1) Optional email delivery (open item — skip for now if only using password/OAuth/passkeys):
+#    wrangler secret put RESEND_API_KEY
+#    wrangler secret put EMAIL_FROM       # "BabaFintek Research <no-reply@babafintek.com>"
+#
+# 2) Cloudflare Turnstile bot protection (free):
+#    wrangler secret put TURNSTILE_SECRET_KEY
+#    (Set public TURNSTILE_SITE_KEY under [vars] above.)
+#
+# 3) End-user Google Sign-In (optional):
+#    wrangler secret put GOOGLE_CLIENT_ID
+#    wrangler secret put GOOGLE_CLIENT_SECRET
+#    Redirect URI: https://babafintek.com/auth/google/callback
+#
+# 4) End-user Microsoft Sign-In (optional):
+#    wrangler secret put MICROSOFT_CLIENT_ID
+#    wrangler secret put MICROSOFT_CLIENT_SECRET
+#    Redirect URI: https://babafintek.com/auth/microsoft/callback
+#
+# 5) End-user Apple Sign-In (optional):
+#    wrangler secret put APPLE_CLIENT_ID      # Services ID e.g. com.babafintek.web
+#    wrangler secret put APPLE_TEAM_ID        # 10-char Team ID
+#    wrangler secret put APPLE_KEY_ID         # 10-char Key ID
+#    wrangler secret put APPLE_PRIVATE_KEY    # Contents of AuthKey_*.p8
+#    Return URL: https://babafintek.com/auth/apple/callback
 
 [observability]
 enabled = true

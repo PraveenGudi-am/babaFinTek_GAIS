@@ -38,11 +38,20 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+export type AuthCapabilities = {
+  user: User | null;
+  googleEnabled: boolean;
+  microsoftEnabled: boolean;
+  appleEnabled: boolean;
+  passwordResetEnabled: boolean;
+  emailOtpEnabled: boolean;
+  emailProvider: 'resend' | null;
+  turnstileSiteKey: string | null;
+  previewMode: boolean;
+};
+
 export const api = {
-  me: () =>
-    request<{ user: User | null; googleEnabled: boolean; passwordResetEnabled: boolean; previewMode: boolean }>(
-      '/api/auth/me'
-    ),
+  me: () => request<AuthCapabilities>('/api/auth/me'),
 
   login: (email: string, password: string) =>
     request<{ user: User }>('/api/auth/login', {
@@ -50,16 +59,16 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
-  signup: (name: string, email: string, password: string) =>
+  signup: (name: string, email: string, password: string, turnstileToken?: string) =>
     request<{ user: User }>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ name, email, password, turnstileToken }),
     }),
 
-  forgotPassword: (email: string) =>
+  forgotPassword: (email: string, turnstileToken?: string) =>
     request<{ ok: boolean; message: string; previewResetUrl?: string }>('/api/auth/forgot-password', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, turnstileToken }),
     }),
 
   resetStatus: (token: string) =>
@@ -71,6 +80,54 @@ export const api = {
     request<{ ok: boolean; message: string }>('/api/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify({ token, password }),
+    }),
+
+  emailOtpRequest: (email: string, turnstileToken?: string) =>
+    request<{
+      ok: boolean;
+      message: string;
+      previewOtpCode?: string;
+      previewMagicUrl?: string;
+    }>('/api/auth/email-otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ email, turnstileToken }),
+    }),
+
+  emailOtpVerify: (payload: { email?: string; code?: string; token?: string }) =>
+    request<{ user: User }>('/api/auth/email-otp/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listPasskeys: () =>
+    request<{ passkeys: { id: string; device_name: string; created_at: string; last_used_at: string | null }[] }>(
+      '/api/auth/passkeys'
+    ),
+
+  deletePasskey: (id: string) =>
+    request<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  passkeyRegisterOptions: () =>
+    request<any>('/api/auth/passkey/register/options', { method: 'POST', body: JSON.stringify({}) }),
+
+  passkeyRegisterVerify: (payload: any) =>
+    request<{ ok: boolean; passkey: { id: string; device_name: string; created_at: string } }>(
+      '/api/auth/passkey/register/verify',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  passkeyLoginOptions: (email?: string) =>
+    request<any>('/api/auth/passkey/login/options', {
+      method: 'POST',
+      body: JSON.stringify({ email: email || '' }),
+    }),
+
+  passkeyLoginVerify: (payload: any) =>
+    request<{ user: User }>('/api/auth/passkey/login/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   previewLogin: (role: 'admin' | 'member') =>

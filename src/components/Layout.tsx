@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { Fingerprint, Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { PasskeyManagerModal } from './PasskeyManagerModal';
 
 export type RoutePath =
   | '/'
@@ -11,7 +12,8 @@ export type RoutePath =
   | '/login'
   | '/signup'
   | '/forgot-password'
-  | '/reset-password';
+  | '/reset-password'
+  | '/magic-login';
 
 type LayoutProps = {
   currentPath: string;
@@ -23,6 +25,7 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [passkeysOpen, setPasskeysOpen] = useState(false);
 
   const navLinks: { label: string; path: RoutePath; show: boolean }[] = [
     { label: 'Home', path: '/', show: true },
@@ -219,6 +222,15 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
                   >
                     History
                   </button>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setPasskeysOpen(true)}
+                    className="inline-flex items-center gap-1 hover:text-ink transition-colors cursor-pointer"
+                  >
+                    <Fingerprint className="w-3.5 h-3.5" />
+                    <span>Passkeys</span>
+                  </button>
                 </>
               )}
             </div>
@@ -244,6 +256,8 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
           </div>
         </div>
       </footer>
+
+      <PasskeyManagerModal open={passkeysOpen} onClose={() => setPasskeysOpen(false)} />
     </div>
   );
 }
