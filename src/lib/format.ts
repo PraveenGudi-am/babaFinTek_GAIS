@@ -41,10 +41,12 @@ export function pctFrom(targetOrExit: number | null | undefined, base: number | 
   return ((Number(targetOrExit) - b) / b) * 100;
 }
 
-export function formatPct(value: number | null | undefined): string {
+export function formatPct(value: number | null | undefined, decimals = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(1)}%`;
+  const rounded = Number(value.toFixed(decimals));
+  const safe = Object.is(rounded, -0) ? 0 : rounded;
+  const sign = safe > 0 ? '+' : '';
+  return `${sign}${safe.toFixed(decimals)}%`;
 }
 
 export function formatDate(iso: string | null | undefined): string {

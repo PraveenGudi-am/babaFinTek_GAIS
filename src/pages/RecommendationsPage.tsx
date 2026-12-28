@@ -30,7 +30,7 @@ import type { RangeStatus, Recommendation } from '../types';
 const SECTOR_COLORS_LIGHT = ['#144A86', '#2B7A78', '#B45309', '#4A6FA5', '#6B7280', '#7C3AED'];
 const SECTOR_COLORS_DARK = ['#4D94E0', '#38B2AC', '#FBBF24', '#7DA2D1', '#9AA3B0', '#A78BFA'];
 
-type SortKey = 'updated' | 'upside' | 'horizon' | 'symbol';
+type SortKey = 'updated' | 'upside' | 'day_change' | 'horizon' | 'symbol';
 
 export function RecommendationsPage() {
   const { theme, toggleTheme } = useTheme();
@@ -91,6 +91,7 @@ export function RecommendationsPage() {
       .sort((a, b) => {
         if (sortBy === 'symbol') return a.symbol.localeCompare(b.symbol);
         if (sortBy === 'upside') return (pctFrom(b.target, b.ltp) ?? -999) - (pctFrom(a.target, a.ltp) ?? -999);
+        if (sortBy === 'day_change') return (b.day_change_pct ?? -999) - (a.day_change_pct ?? -999);
         if (sortBy === 'horizon') return (a.horizon_end || '9999').localeCompare(b.horizon_end || '9999');
         return (b.updated_at || '').localeCompare(a.updated_at || '');
       });
@@ -362,6 +363,7 @@ export function RecommendationsPage() {
           >
             <option value="updated">Sort: Recently updated</option>
             <option value="upside">Sort: Highest upside</option>
+            <option value="day_change">Sort: Highest 1D change</option>
             <option value="horizon">Sort: Nearest horizon</option>
             <option value="symbol">Sort: Symbol A–Z</option>
           </select>
@@ -422,6 +424,7 @@ export function RecommendationsPage() {
                   <th className="py-3 px-3 text-right whitespace-nowrap">Buy range</th>
                   <th className="py-3 px-3 text-left whitespace-nowrap">Range meter</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">LTP</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">1D %</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Target</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Upside</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Stop loss</th>
@@ -454,6 +457,17 @@ export function RecommendationsPage() {
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs font-medium tabular-nums text-ink whitespace-nowrap">
                         {formatNumber(rec.ltp, rec.currency)}
+                      </td>
+                      <td
+                        className={`py-3.5 px-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+                          rec.day_change_pct === null || rec.day_change_pct === undefined || rec.day_change_pct === 0
+                            ? 'text-muted'
+                            : rec.day_change_pct > 0
+                            ? 'text-up'
+                            : 'text-down'
+                        }`}
+                      >
+                        {formatPct(rec.day_change_pct, 2)}
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums text-ink whitespace-nowrap">
                         {formatNumber(rec.target, rec.currency)}

@@ -26,6 +26,7 @@ type RecRow = {
   target: number | null;
   stop_loss: number | null;
   ltp: number | null;
+  day_change_pct?: number | null;
   entry_price: number | null;
   high_price: number | null;
   horizon: string;
@@ -257,28 +258,64 @@ function yahooSuffixes(exchange: string) {
   return ['.NS', '.BO'];
 }
 
-async function fetchYahooLtp(symbol: string, exchange: string) {
+function computeDayChangePct(result: any, price: number): number | null {
+  const meta = result?.meta;
+  const metaPct = meta?.regularMarketChangePercent;
+  if (typeof metaPct === 'number' && Number.isFinite(metaPct)) {
+    return Math.round(metaPct * 100) / 100;
+  }
+  const prevClose = meta?.previousClose;
+  if (typeof prevClose === 'number' && Number.isFinite(prevClose) && prevClose > 0) {
+    return Math.round((((price - prevClose) / prevClose) * 100) * 100) / 100;
+  }
+  const rawCloses = result?.indicators?.quote?.[0]?.close;
+  if (Array.isArray(rawCloses)) {
+    const closes = rawCloses.filter((v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    if (closes.length >= 2) {
+      const prev = closes[closes.length - 2];
+      const latest = closes[closes.length - 1];
+      return Math.round((((latest - prev) / prev) * 100) * 100) / 100;
+    }
+  }
+  return null;
+}
+
+const ltpCache = new Map<string, { expiresAt: number; quote: { symbol: string; exchange: string; price: number; day_change_pct: number | null; currency: string; ticker: string; source: string } }>();
+
+async function fetchYahooLtp(symbol: string, exchange: string, useCache = false) {
   const clean = symbol.trim().toUpperCase();
+  const cacheKey = `${clean}:${exchange.toUpperCase()}`;
+  if (useCache) {
+    const cached = ltpCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.quote;
+  }
   for (const suffix of yahooSuffixes(exchange)) {
     const ticker = clean.includes('.') ? clean : clean + suffix;
     try {
       const resp = await fetch(
         `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=5d`,
-        { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BabaFintekResearch/2.0)', Accept: 'application/json' } }
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BabaFintekResearch/2.0)', Accept: 'application/json' },
+          signal: AbortSignal.timeout(4500),
+        }
       );
       if (!resp.ok) continue;
       const data = await resp.json() as any;
-      const meta = data?.chart?.result?.[0]?.meta;
+      const result = data?.chart?.result?.[0];
+      const meta = result?.meta;
       const price = meta?.regularMarketPrice;
       if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
-        return {
+        const quote = {
           symbol: clean,
           exchange: suffix === '.BO' ? 'BSE' : suffix === '.DE' ? 'XETRA' : suffix === '' ? exchange : 'NSE',
           price: Math.round(price * 100) / 100,
+          day_change_pct: computeDayChangePct(result, price),
           currency: meta.currency || 'INR',
           ticker,
           source: 'Yahoo Finance (delayed)',
         };
+        ltpCache.set(cacheKey, { expiresAt: Date.now() + 60_000, quote });
+        return quote;
       }
     } catch {
       // Fallback below.
@@ -454,14 +491,23 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/recommendations', (req, res) => {
+  app.get('/api/recommendations', async (req, res) => {
     if (!getSessionUser(req)) {
       res.status(401).json({ error: 'Sign in to view recommendations.' });
       return;
     }
-    const rows = recommendations
+    const baseRows = recommendations
       .filter((r) => r.status === 'active')
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const rows = await Promise.all(
+      baseRows.map(async (r) => {
+        const quote = await fetchYahooLtp(r.symbol, r.exchange, true);
+        return {
+          ...r,
+          day_change_pct: quote?.day_change_pct ?? r.day_change_pct ?? null,
+        };
+      })
+    );
     res.json({ rows });
   });
 
@@ -740,6 +786,7 @@ async function startServer() {
         continue;
       }
       r.ltp = quote.price;
+      r.day_change_pct = quote.day_change_pct;
       r.high_price = Math.max(r.high_price || 0, quote.price);
       if (r.target !== null && r.high_price >= r.target && !r.target_date) {
         r.target_date = todayIso();

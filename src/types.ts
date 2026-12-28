@@ -20,6 +20,7 @@ export type Recommendation = {
   target: number | null;
   stop_loss: number | null;
   ltp: number | null;
+  day_change_pct?: number | null;
   entry_price: number | null;
   high_price: number | null;
   horizon: string;

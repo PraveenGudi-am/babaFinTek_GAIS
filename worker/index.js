@@ -343,7 +343,14 @@ export default {
         const rows = await env.DB.prepare(
           "SELECT * FROM recommendations WHERE status = 'active' ORDER BY updated_at DESC"
         ).all();
-        return json({ rows: (rows.results || []).map(serializeRecommendation) });
+        const serialized = (rows.results || []).map(serializeRecommendation);
+        const enriched = await Promise.all(
+          serialized.map(async (rec) => {
+            const quote = await fetchLtp(rec.symbol, rec.exchange);
+            return { ...rec, day_change_pct: quote?.day_change_pct ?? null };
+          })
+        );
+        return json({ rows: enriched });
       }
 
       if (path === '/api/history' && method === 'GET') {

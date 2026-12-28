@@ -40,6 +40,28 @@ export function addMonths(isoDate, months) {
   return new Date(Date.UTC(y, m - 1 + months, d)).toISOString().slice(0, 10);
 }
 
+function computeDayChangePct(result, price) {
+  const meta = result?.meta;
+  const metaPct = meta?.regularMarketChangePercent;
+  if (typeof metaPct === 'number' && Number.isFinite(metaPct)) {
+    return Math.round(metaPct * 100) / 100;
+  }
+  const prevClose = meta?.previousClose;
+  if (typeof prevClose === 'number' && Number.isFinite(prevClose) && prevClose > 0) {
+    return Math.round((((price - prevClose) / prevClose) * 100) * 100) / 100;
+  }
+  const rawCloses = result?.indicators?.quote?.[0]?.close;
+  if (Array.isArray(rawCloses)) {
+    const closes = rawCloses.filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    if (closes.length >= 2) {
+      const prev = closes[closes.length - 2];
+      const latest = closes[closes.length - 1];
+      return Math.round((((latest - prev) / prev) * 100) * 100) / 100;
+    }
+  }
+  return null;
+}
+
 export async function fetchLtp(symbol, exchange) {
   const clean = String(symbol || '').trim().toUpperCase();
   if (!clean) return null;
@@ -53,13 +75,15 @@ export async function fetchLtp(symbol, exchange) {
       );
       if (!res.ok) continue;
       const data = await res.json();
-      const meta = data?.chart?.result?.[0]?.meta;
+      const result = data?.chart?.result?.[0];
+      const meta = result?.meta;
       const price = meta?.regularMarketPrice;
       if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
         return {
           symbol: clean,
           exchange: suffix === '.BO' ? 'BSE' : suffix === '.DE' ? 'XETRA' : suffix === '' ? (exchange || 'US') : 'NSE',
           price: Math.round(price * 100) / 100,
+          day_change_pct: computeDayChangePct(result, price),
           currency: meta.currency || (suffix === '.DE' ? 'EUR' : suffix === '' ? 'USD' : 'INR'),
           ticker,
           source: 'Yahoo Finance (delayed)',
