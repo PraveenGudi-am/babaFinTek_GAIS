@@ -3,6 +3,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout, type RoutePath } from './components/Layout';
+import { NewYearGreeting } from './components/NewYearGreeting';
 import { HomePage } from './pages/HomePage';
 import { AuthPage } from './pages/AuthPage';
 import { RecommendationsPage } from './pages/RecommendationsPage';
@@ -17,7 +18,9 @@ function normalizePath(raw: string): RoutePath {
     clean === '/history' ||
     clean === '/admin' ||
     clean === '/login' ||
-    clean === '/signup'
+    clean === '/signup' ||
+    clean === '/forgot-password' ||
+    clean === '/reset-password'
   ) {
     return clean;
   }
@@ -28,9 +31,13 @@ function AppRouter() {
   const { user, loading } = useAuth();
   const [path, setPath] = useState<RoutePath>(() => normalizePath(window.location.pathname));
   const [urlError, setUrlError] = useState(() => new URLSearchParams(window.location.search).get('err') || '');
+  const [resetToken, setResetToken] = useState(
+    () => new URLSearchParams(window.location.search).get('token') || ''
+  );
 
   const navigate = useCallback((next: RoutePath) => {
     setUrlError('');
+    setResetToken('');
     if (window.location.pathname !== next || window.location.search) {
       window.history.pushState({}, '', next);
     }
@@ -39,7 +46,12 @@ function AppRouter() {
   }, []);
 
   useEffect(() => {
-    const onPop = () => setPath(normalizePath(window.location.pathname));
+    const onPop = () => {
+      setPath(normalizePath(window.location.pathname));
+      const params = new URLSearchParams(window.location.search);
+      setUrlError(params.get('err') || '');
+      setResetToken(params.get('token') || '');
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -87,6 +99,10 @@ function AppRouter() {
     } else {
       content = <AdminPage />;
     }
+  } else if (path === '/forgot-password') {
+    content = <AuthPage mode="forgot" onNavigate={navigate} />;
+  } else if (path === '/reset-password') {
+    content = <AuthPage mode="reset" resetToken={resetToken} onNavigate={navigate} />;
   } else if (path === '/login') {
     content = user ? (
       <RecommendationsPage />
@@ -115,6 +131,7 @@ export default function App() {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
+          <NewYearGreeting />
           <AppRouter />
         </AuthProvider>
       </ToastProvider>

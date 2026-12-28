@@ -17,6 +17,11 @@ export async function ensureSchema(env) {
         'token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL)'
     ),
     env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS password_resets (' +
+        'id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, ' +
+        'expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT)'
+    ),
+    env.DB.prepare(
       'CREATE TABLE IF NOT EXISTS recommendations (' +
         'id TEXT PRIMARY KEY, symbol TEXT NOT NULL, name TEXT, sector TEXT, exchange TEXT, ' +
         'buy_low REAL, buy_high REAL, target REAL, stop_loss REAL, ltp REAL, ' +
@@ -27,6 +32,8 @@ export async function ensureSchema(env) {
     ),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_rec_status ON recommendations (status)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets (user_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_resets_expires ON password_resets (expires_at)'),
   ]);
 
   const migrations = [
@@ -41,6 +48,7 @@ export async function ensureSchema(env) {
     'ALTER TABLE recommendations ADD COLUMN currency TEXT',
     'ALTER TABLE recommendations ADD COLUMN market TEXT',
     'ALTER TABLE users ADD COLUMN role TEXT',
+    'ALTER TABLE users ADD COLUMN password_updated_at TEXT',
   ];
 
   for (const sql of migrations) {

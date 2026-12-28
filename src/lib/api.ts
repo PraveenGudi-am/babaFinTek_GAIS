@@ -40,7 +40,9 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   me: () =>
-    request<{ user: User | null; googleEnabled: boolean; previewMode: boolean }>('/api/auth/me'),
+    request<{ user: User | null; googleEnabled: boolean; passwordResetEnabled: boolean; previewMode: boolean }>(
+      '/api/auth/me'
+    ),
 
   login: (email: string, password: string) =>
     request<{ user: User }>('/api/auth/login', {
@@ -52,6 +54,23 @@ export const api = {
     request<{ user: User }>('/api/auth/signup', {
       method: 'POST',
       body: JSON.stringify({ name, email, password }),
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string; previewResetUrl?: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  resetStatus: (token: string) =>
+    request<{ valid: boolean; reason?: 'invalid' | 'used' | 'expired' }>(
+      `/api/auth/reset-status?token=${encodeURIComponent(token)}`
+    ),
+
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, password }),
     }),
 
   previewLogin: (role: 'admin' | 'member') =>

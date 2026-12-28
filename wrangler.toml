@@ -29,5 +29,12 @@ database_id = "bb36019c-9c63-47f8-85ab-52352b04ae80"
 #   wrangler secret put GOOGLE_CLIENT_SECRET
 # Authorised redirect URI: https://babafintek.com/auth/google/callback
 
+# Password reset email delivery (optional, required for live forgot-password emails).
+# Cloudflare Workers cannot use SMTP; configure EITHER Resend OR Brevo (EU/GDPR-friendly):
+#   wrangler secret put RESEND_API_KEY
+#   # or: wrangler secret put BREVO_API_KEY
+#   wrangler secret put EMAIL_FROM    # e.g. "BabaFintek Research <no-reply@babafintek.com>"
+# Verify SPF/DKIM DNS records for babafintek.com in Cloudflare DNS.
+
 [observability]
 enabled = true

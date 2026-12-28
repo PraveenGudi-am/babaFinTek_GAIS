@@ -1,6 +1,7 @@
 import {
   SECURITY_HEADERS,
   SITE,
+  isSameOrigin,
   json,
   newId,
   num,
@@ -10,11 +11,15 @@ import {
 import { ensureSchema, serializeRecommendation } from './db.js';
 import {
   getUser,
+  handleForgotPassword,
   handleGoogleCallback,
   handleGoogleStart,
   handleLogin,
   handleLogout,
+  handleResetPassword,
+  handleResetStatus,
   handleSignup,
+  hasEmailProvider,
 } from './auth.js';
 import {
   addMonths,
@@ -323,17 +328,26 @@ export default {
         return json({ error: 'Database binding DB is not configured on this Worker.' }, 500);
       }
 
+      // Reject cross-origin browser POSTs to protect cookie-authenticated endpoints.
+      if (method === 'POST' && path.startsWith('/api/') && !isSameOrigin(request)) {
+        return json({ error: 'Cross-origin request rejected.' }, 403);
+      }
+
       await ensureSchema(env);
       const user = await getUser(request, env);
       const googleEnabled = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+      const passwordResetEnabled = hasEmailProvider(env);
 
       // Auth endpoints
       if (path === '/api/auth/me' && method === 'GET') {
-        return json({ user, googleEnabled, previewMode: false });
+        return json({ user, googleEnabled, passwordResetEnabled, previewMode: false });
       }
       if (path === '/api/auth/signup' && method === 'POST') return handleSignup(request, env);
       if (path === '/api/auth/login' && method === 'POST') return handleLogin(request, env);
       if (path === '/api/auth/logout' && method === 'POST') return handleLogout(request, env);
+      if (path === '/api/auth/forgot-password' && method === 'POST') return handleForgotPassword(request, env);
+      if (path === '/api/auth/reset-status' && method === 'GET') return handleResetStatus(request, env);
+      if (path === '/api/auth/reset-password' && method === 'POST') return handleResetPassword(request, env);
       if (path === '/auth/google' && method === 'GET') return handleGoogleStart(request, env);
       if (path === '/auth/google/callback' && method === 'GET') return handleGoogleCallback(request, env);
 

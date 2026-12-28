@@ -1,8 +1,10 @@
 import {
   COOKIE_NAME,
   PBKDF2_ITERATIONS,
+  RESET_TOKEN_MINUTES,
   SESSION_DAYS,
   b64,
+  checkRateLimit,
   isValidEmail,
   json,
   newId,
@@ -10,9 +12,16 @@ import {
   parseCookies,
   readBody,
   redirect,
+  resolveAppOrigin,
   sessionCookie,
+  sha256Hex,
+  timingSafeEqualStr,
+  validatePassword,
 } from './config.js';
 import { serializeUser } from './db.js';
+
+const FORGOT_GENERIC_MESSAGE =
+  'If an account exists for that email address, a password reset link has been sent. Check your inbox and spam folder.';
 
 export function adminEmails(env) {
   return String(env.ADMIN_EMAILS || '')
@@ -23,6 +32,18 @@ export function adminEmails(env) {
 
 export function isAdminEmail(env, email) {
   return adminEmails(env).includes(String(email || '').trim().toLowerCase());
+}
+
+export function hasEmailProvider(env) {
+  return Boolean(env?.RESEND_API_KEY || env?.BREVO_API_KEY);
+}
+
+function clientIpKey(request) {
+  return (
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown'
+  );
 }
 
 export async function hashPassword(password) {
@@ -44,11 +65,17 @@ export async function hashPassword(password) {
 }
 
 export async function verifyPassword(password, stored) {
-  if (!stored) return false;
+  if (!stored || typeof password !== 'string') return false;
   const parts = String(stored).split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
   const iterations = Number(parts[1]);
-  const salt = Uint8Array.from(atob(parts[2]), (c) => c.charCodeAt(0));
+  if (!Number.isFinite(iterations) || iterations < 10000 || iterations > 500000) return false;
+  let salt;
+  try {
+    salt = Uint8Array.from(atob(parts[2]), (c) => c.charCodeAt(0));
+  } catch {
+    return false;
+  }
   const expected = parts[3];
   const key = await crypto.subtle.importKey(
     'raw',
@@ -63,10 +90,7 @@ export async function verifyPassword(password, stored) {
     256
   );
   const actual = b64(new Uint8Array(bits));
-  if (actual.length !== expected.length) return false;
-  let diff = 0;
-  for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
-  return diff === 0;
+  return timingSafeEqualStr(actual, expected);
 }
 
 export async function getUser(request, env) {
@@ -96,14 +120,121 @@ export async function createSession(env, userId) {
   return token;
 }
 
+function parseSender(rawFrom) {
+  const fallback = { name: 'BabaFintek Research', email: 'no-reply@babafintek.com' };
+  const from = String(rawFrom || '').trim();
+  if (!from) return fallback;
+  const m = from.match(/^(.*)<([^>]+)>$/);
+  if (m) {
+    return { name: m[1].trim().replace(/^["']|["']$/g, '') || fallback.name, email: m[2].trim() };
+  }
+  return { name: fallback.name, email: from };
+}
+
+/**
+ * Sends a password reset email via HTTP email API (Resend or Brevo).
+ * Cloudflare Workers cannot open raw SMTP sockets.
+ * Never logs or returns API keys or reset tokens.
+ */
+export async function sendResetEmail(env, toEmail, resetUrl) {
+  const fromHeader = String(env?.EMAIL_FROM || 'BabaFintek Research <no-reply@babafintek.com>').trim();
+  const subject = 'Reset your BabaFintek Research password';
+  const textBody = [
+    'Hello,',
+    '',
+    'We received a request to reset the password for your BabaFintek Research account.',
+    `Use the link below within ${RESET_TOKEN_MINUTES} minutes to set a new password:`,
+    '',
+    resetUrl,
+    '',
+    'If you did not request this, you can safely ignore this email. Your account remains unchanged.',
+    '',
+    '— BabaFintek Research',
+  ].join('\n');
+
+  const safeHref = resetUrl
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const htmlBody =
+    '<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#181A1F;max-width:520px">' +
+    '<h2 style="margin:0 0 12px;font-weight:600">Reset your password</h2>' +
+    `<p>We received a request to reset the password for your BabaFintek Research account. Click the button below within ${RESET_TOKEN_MINUTES} minutes to choose a new password:</p>` +
+    `<p style="margin:24px 0"><a href="${safeHref}" style="background:#144A86;color:#ffffff;padding:11px 20px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Choose new password</a></p>` +
+    `<p style="font-size:12px;color:#5E6470">Or copy this link into your browser:<br>${safeHref}</p>` +
+    '<p style="font-size:12px;color:#5E6470;margin-top:20px">If you did not request this reset, you can safely ignore this email.</p>' +
+    '</div>';
+
+  if (env?.RESEND_API_KEY) {
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromHeader,
+          to: [toEmail],
+          subject,
+          text: textBody,
+          html: htmlBody,
+        }),
+      });
+      if (!resp.ok) return { sent: false, provider: 'resend', reason: 'provider_error' };
+      return { sent: true, provider: 'resend' };
+    } catch {
+      return { sent: false, provider: 'resend', reason: 'network_error' };
+    }
+  }
+
+  if (env?.BREVO_API_KEY) {
+    try {
+      const sender = parseSender(fromHeader);
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': env.BREVO_API_KEY,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: toEmail }],
+          subject,
+          textContent: textBody,
+          htmlContent: htmlBody,
+        }),
+      });
+      if (!resp.ok) return { sent: false, provider: 'brevo', reason: 'provider_error' };
+      return { sent: true, provider: 'brevo' };
+    } catch {
+      return { sent: false, provider: 'brevo', reason: 'network_error' };
+    }
+  }
+
+  return { sent: false, provider: null, reason: 'not_configured' };
+}
+
 export async function handleSignup(request, env) {
+  const rl = checkRateLimit(`signup:${clientIpKey(request)}`, 15, 10 * 60_000);
+  if (!rl.allowed) {
+    return json(
+      { error: 'Too many signup attempts. Please wait a few minutes and try again.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSec) }
+    );
+  }
+
   const body = await readBody(request);
-  const name = String(body.name || '').trim().slice(0, 120);
-  const email = String(body.email || '').trim().toLowerCase();
-  const password = String(body.password || '');
+  const name = String(body?.name || '').trim().slice(0, 120);
+  const email = String(body?.email || '').trim().toLowerCase();
+  const password = typeof body?.password === 'string' ? body.password : '';
 
   if (!isValidEmail(email)) return json({ error: 'Enter a valid email address.' }, 400);
-  if (password.length < 8) return json({ error: 'Password must be at least 8 characters.' }, 400);
+  const pwCheck = validatePassword(password);
+  if (!pwCheck.ok) return json({ error: pwCheck.error }, 400);
 
   const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
   if (existing) return json({ error: 'An account with this email already exists.' }, 409);
@@ -131,8 +262,14 @@ export async function handleSignup(request, env) {
 
 export async function handleLogin(request, env) {
   const body = await readBody(request);
-  const email = String(body.email || '').trim().toLowerCase();
-  const password = String(body.password || '');
+  const email = String(body?.email || '').trim().toLowerCase();
+  const password = typeof body?.password === 'string' ? body.password : '';
+
+  const rlIp = checkRateLimit(`login-ip:${clientIpKey(request)}`, 30, 10 * 60_000);
+  const rlEmail = email ? checkRateLimit(`login-email:${email}`, 12, 10 * 60_000) : { allowed: true };
+  if (!rlIp.allowed || !rlEmail.allowed) {
+    return json({ error: 'Too many sign-in attempts. Please wait a few minutes.' }, 429);
+  }
 
   if (!isValidEmail(email) || !password) {
     return json({ error: 'Enter your email and password.' }, 400);
@@ -144,7 +281,7 @@ export async function handleLogin(request, env) {
   }
   if (!row.password_hash) {
     return json(
-      { error: 'This account uses Google sign-in. Use Continue with Google instead.' },
+      { error: 'This account uses Google sign-in. Use Continue with Google, or use Forgot password to set an email password.' },
       401
     );
   }
@@ -166,6 +303,136 @@ export async function handleLogin(request, env) {
     { user: serializeUser({ ...row, is_admin: isAdmin ? 1 : 0 }) },
     200,
     { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, isHttps) }
+  );
+}
+
+export async function handleForgotPassword(request, env) {
+  const body = await readBody(request);
+  const email = String(body?.email || '').trim().toLowerCase();
+
+  if (!isValidEmail(email)) {
+    return json({ error: 'Enter a valid email address.' }, 400);
+  }
+
+  const rlIp = checkRateLimit(`forgot-ip:${clientIpKey(request)}`, 20, 15 * 60_000);
+  const rlEmail = checkRateLimit(`forgot-email:${email}`, 5, 15 * 60_000);
+  if (!rlIp.allowed || !rlEmail.allowed) {
+    // Still return generic 200 to prevent enumeration via rate-limit probing on single emails.
+    if (!rlIp.allowed) {
+      return json({ error: 'Too many requests. Please wait a few minutes and try again.' }, 429);
+    }
+    return json({ ok: true, message: FORGOT_GENERIC_MESSAGE }, 200);
+  }
+
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('DELETE FROM password_resets WHERE expires_at <= ?').bind(nowIso).run();
+
+  const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
+  if (user) {
+    // Invalidate any prior unused reset links for this user.
+    await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
+      .bind(nowIso, user.id)
+      .run();
+
+    const rawToken = newToken();
+    const tokenHash = await sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_MINUTES * 60_000).toISOString();
+
+    await env.DB.prepare(
+      'INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_at) VALUES (?,?,?,?,?)'
+    )
+      .bind(newId(), user.id, tokenHash, expiresAt, nowIso)
+      .run();
+
+    const origin = resolveAppOrigin(request, env);
+    const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    const result = await sendResetEmail(env, email, resetUrl);
+    if (!result.sent) {
+      console.warn(`Password reset email not delivered (reason=${result.reason}, provider=${result.provider || 'none'}).`);
+    }
+  }
+
+  // Always return the exact same response to prevent email enumeration.
+  return json({ ok: true, message: FORGOT_GENERIC_MESSAGE }, 200);
+}
+
+export async function handleResetStatus(request, env) {
+  const url = new URL(request.url);
+  const rawToken = String(url.searchParams.get('token') || '').trim();
+  if (!rawToken || rawToken.length < 20) {
+    return json({ valid: false, reason: 'invalid' }, 200);
+  }
+
+  const tokenHash = await sha256Hex(rawToken);
+  const row = await env.DB.prepare('SELECT * FROM password_resets WHERE token_hash = ?')
+    .bind(tokenHash)
+    .first();
+
+  if (!row) return json({ valid: false, reason: 'invalid' }, 200);
+  if (row.used_at) return json({ valid: false, reason: 'used' }, 200);
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    return json({ valid: false, reason: 'expired' }, 200);
+  }
+
+  return json({ valid: true }, 200);
+}
+
+export async function handleResetPassword(request, env) {
+  const rl = checkRateLimit(`reset:${clientIpKey(request)}`, 20, 15 * 60_000);
+  if (!rl.allowed) {
+    return json({ error: 'Too many reset attempts. Please wait a few minutes.' }, 429);
+  }
+
+  const body = await readBody(request);
+  const rawToken = String(body?.token || '').trim();
+  const password = typeof body?.password === 'string' ? body.password : '';
+
+  if (!rawToken || rawToken.length < 20) {
+    return json({ error: 'This reset link is invalid or incomplete. Please request a new one.' }, 400);
+  }
+
+  const pwCheck = validatePassword(password);
+  if (!pwCheck.ok) {
+    return json({ error: pwCheck.error }, 400);
+  }
+
+  const tokenHash = await sha256Hex(rawToken);
+  const row = await env.DB.prepare('SELECT * FROM password_resets WHERE token_hash = ?')
+    .bind(tokenHash)
+    .first();
+
+  if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+    return json({ error: 'This reset link is invalid, expired, or already used. Please request a new one.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const claim = await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL')
+    .bind(nowIso, row.id)
+    .run();
+  if (claim?.meta && typeof claim.meta.changes === 'number' && claim.meta.changes === 0) {
+    return json({ error: 'This reset link is invalid, expired, or already used. Please request a new one.' }, 400);
+  }
+
+  const passwordHash = await hashPassword(password);
+
+  await env.DB.prepare('UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?')
+    .bind(passwordHash, nowIso, row.user_id)
+    .run();
+
+  await env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
+    .bind(nowIso, row.user_id)
+    .run();
+
+  // Revoke all existing sessions so stolen cookies stop working immediately.
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?')
+    .bind(row.user_id)
+    .run();
+
+  const isHttps = new URL(request.url).protocol === 'https:';
+  return json(
+    { ok: true, message: 'Password updated. Please sign in with your new password.' },
+    200,
+    { 'Set-Cookie': sessionCookie('', 0, isHttps) }
   );
 }
 

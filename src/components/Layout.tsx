@@ -3,7 +3,15 @@ import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
-export type RoutePath = '/' | '/recommendations' | '/history' | '/admin' | '/login' | '/signup';
+export type RoutePath =
+  | '/'
+  | '/recommendations'
+  | '/history'
+  | '/admin'
+  | '/login'
+  | '/signup'
+  | '/forgot-password'
+  | '/reset-password';
 
 type LayoutProps = {
   currentPath: string;

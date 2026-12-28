@@ -171,6 +171,85 @@ const users: UserRow[] = [
 ];
 
 const sessions = new Map<string, string>();
+const passwordResets = new Map<string, { id: string; user_id: string; token_hash: string; expires_at: string; used_at: string | null; created_at: string }>();
+const previewRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 128;
+const RESET_TOKEN_MINUTES = 30;
+const FORGOT_GENERIC_MESSAGE =
+  'If an account exists for that email address, a password reset link has been sent. Check your inbox and spam folder.';
+
+function isValidEmail(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const email = value.trim();
+  if (email.length < 5 || email.length > 254) return false;
+  if (/[\x00-\x1f\x7f\s]/.test(email)) return false;
+  const at = email.indexOf('@');
+  if (at < 1 || at !== email.lastIndexOf('@')) return false;
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  if (local.length < 1 || local.length > 64) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  if (domain.length < 3 || domain.length > 253) return false;
+  if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (label.length < 1 || label.length > 63) return false;
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)) return false;
+  }
+  const tld = labels[labels.length - 1];
+  return /^(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{2,59})$/.test(tld);
+}
+
+function validatePassword(password: unknown): { ok: true } | { ok: false; error: string } {
+  if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
+    return { ok: false, error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` };
+  }
+  if (password.length > PASSWORD_MAX_LENGTH) {
+    return { ok: false, error: `Password must be ${PASSWORD_MAX_LENGTH} characters or fewer.` };
+  }
+  if (password.trim().length === 0) {
+    return { ok: false, error: 'Password cannot be only spaces.' };
+  }
+  return { ok: true };
+}
+
+function sha256Hex(input: string): string {
+  return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
+}
+
+function checkRateLimit(key: string, max = 10, windowMs = 60_000): boolean {
+  const now = Date.now();
+  if (previewRateBuckets.size > 5000) {
+    for (const [k, v] of previewRateBuckets.entries()) {
+      if (v.resetAt <= now) previewRateBuckets.delete(k);
+    }
+  }
+  const existing = previewRateBuckets.get(key);
+  if (!existing || existing.resetAt <= now) {
+    previewRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (existing.count >= max) return false;
+  existing.count += 1;
+  return true;
+}
+
+function isSameOriginReq(req: express.Request): boolean {
+  const originHeader = req.headers.origin;
+  if (!originHeader) return true;
+  try {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (!host) return false;
+    return new URL(originHeader).origin === `${proto}://${host}`;
+  } catch {
+    return false;
+  }
+}
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -194,11 +273,14 @@ function hashPassword(password: string) {
 }
 
 function verifyPassword(password: string, stored: string | null) {
-  if (!stored) return false;
+  if (!stored || typeof password !== 'string') return false;
   const [salt, expected] = stored.split('$');
   if (!salt || !expected) return false;
   const actual = crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('base64');
-  return crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+  const aBuf = Buffer.from(actual);
+  const eBuf = Buffer.from(expected);
+  if (aBuf.length !== eBuf.length) return false;
+  return crypto.timingSafeEqual(aBuf, eBuf);
 }
 
 function num(value: unknown): number | null {
@@ -367,12 +449,35 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json());
 
+  // Handle malformed JSON payloads cleanly instead of exposing stack traces.
+  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && err.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    next(err);
+  });
+
+  // Reject cross-origin browser POSTs on API routes.
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'POST' && !isSameOriginReq(req)) {
+      res.status(403).json({ error: 'Cross-origin request rejected.' });
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'BabaFintek Research', time: new Date().toISOString(), previewMode: true });
   });
 
   app.get('/api/auth/me', (req, res) => {
-    res.json({ user: getSessionUser(req), googleEnabled: false, previewMode: true });
+    res.json({
+      user: getSessionUser(req),
+      googleEnabled: false,
+      passwordResetEnabled: Boolean(process.env.RESEND_API_KEY || process.env.BREVO_API_KEY),
+      previewMode: true,
+    });
   });
 
   // Preview-only convenience sign-in so users can explore Member & Admin views in AI Studio.
@@ -403,15 +508,21 @@ async function startServer() {
     .filter(Boolean);
 
   app.post('/api/auth/signup', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'local');
+    if (!checkRateLimit(`signup:${ip}`, 30, 10 * 60_000)) {
+      res.status(429).json({ error: 'Too many signup attempts. Please wait a few minutes.' });
+      return;
+    }
     const email = String(req.body?.email || '').trim().toLowerCase();
-    const name = String(req.body?.name || '').trim();
-    const password = String(req.body?.password || '');
-    if (!email.includes('@') || !email.includes('.')) {
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!isValidEmail(email)) {
       res.status(400).json({ error: 'Enter a valid email address.' });
       return;
     }
-    if (password.length < 8) {
-      res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    const pwCheck = validatePassword(password);
+    if (!pwCheck.ok) {
+      res.status(400).json({ error: pwCheck.error });
       return;
     }
     if (users.some((u) => u.email === email)) {
@@ -445,8 +556,17 @@ async function startServer() {
   });
 
   app.post('/api/auth/login', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'local');
     const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
+    if (!checkRateLimit(`login-ip:${ip}`, 40, 10 * 60_000) || (email && !checkRateLimit(`login-email:${email}`, 15, 10 * 60_000))) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes.' });
+      return;
+    }
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!isValidEmail(email) || !password) {
+      res.status(400).json({ error: 'Enter your email and password.' });
+      return;
+    }
     const user = users.find((u) => u.email === email);
     if (!user) {
       res.status(401).json({
@@ -457,7 +577,7 @@ async function startServer() {
     }
     if (!user.password_hash) {
       res.status(401).json({
-        error: 'This preview account has no password. Use the Preview sign-in buttons below.',
+        error: 'This preview account has no password. Use the Preview sign-in buttons below or reset password to set one.',
       });
       return;
     }
@@ -482,6 +602,113 @@ async function startServer() {
         role: user.role,
       },
     });
+  });
+
+  app.post('/api/auth/forgot-password', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'local');
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Enter a valid email address.' });
+      return;
+    }
+    if (!checkRateLimit(`forgot-ip:${ip}`, 30, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+      return;
+    }
+    if (!checkRateLimit(`forgot-email:${email}`, 8, 15 * 60_000)) {
+      res.json({ ok: true, message: FORGOT_GENERIC_MESSAGE });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    for (const [k, r] of passwordResets.entries()) {
+      if (r.expires_at <= nowIso) passwordResets.delete(k);
+    }
+
+    const user = users.find((u) => u.email === email);
+    let previewResetUrl: string | undefined;
+    if (user) {
+      for (const r of passwordResets.values()) {
+        if (r.user_id === user.id && !r.used_at) r.used_at = nowIso;
+      }
+      const rawToken = crypto.randomBytes(32).toString('base64url');
+      const tokenHash = sha256Hex(rawToken);
+      const id = crypto.randomBytes(12).toString('hex');
+      const expiresAt = new Date(Date.now() + RESET_TOKEN_MINUTES * 60_000).toISOString();
+      passwordResets.set(id, { id, user_id: user.id, token_hash: tokenHash, expires_at: expiresAt, used_at: null, created_at: nowIso });
+      // Preview-only convenience link so the forgot->reset->login flow can be tested without SMTP/API keys.
+      // This field is NEVER emitted by the production Cloudflare Worker.
+      previewResetUrl = `/reset-password?token=${encodeURIComponent(rawToken)}`;
+    }
+
+    res.json({
+      ok: true,
+      message: FORGOT_GENERIC_MESSAGE,
+      ...(previewResetUrl ? { previewResetUrl } : {}),
+    });
+  });
+
+  app.get('/api/auth/reset-status', (req, res) => {
+    const rawToken = String(req.query.token || '').trim();
+    if (!rawToken || rawToken.length < 20) {
+      res.json({ valid: false, reason: 'invalid' });
+      return;
+    }
+    const tokenHash = sha256Hex(rawToken);
+    const row = [...passwordResets.values()].find((r) => r.token_hash === tokenHash);
+    if (!row) {
+      res.json({ valid: false, reason: 'invalid' });
+      return;
+    }
+    if (row.used_at) {
+      res.json({ valid: false, reason: 'used' });
+      return;
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      res.json({ valid: false, reason: 'expired' });
+      return;
+    }
+    res.json({ valid: true });
+  });
+
+  app.post('/api/auth/reset-password', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'local');
+    if (!checkRateLimit(`reset:${ip}`, 20, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many reset attempts. Please wait a few minutes.' });
+      return;
+    }
+    const rawToken = String(req.body?.token || '').trim();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!rawToken || rawToken.length < 20) {
+      res.status(400).json({ error: 'This reset link is invalid or incomplete. Please request a new one.' });
+      return;
+    }
+    const pwCheck = validatePassword(password);
+    if (!pwCheck.ok) {
+      res.status(400).json({ error: pwCheck.error });
+      return;
+    }
+    const tokenHash = sha256Hex(rawToken);
+    const row = [...passwordResets.values()].find((r) => r.token_hash === tokenHash);
+    if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      res.status(400).json({ error: 'This reset link is invalid, expired, or already used. Please request a new one.' });
+      return;
+    }
+    const user = users.find((u) => u.id === row.user_id);
+    if (!user) {
+      res.status(400).json({ error: 'This reset link is no longer valid.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    user.password_hash = hashPassword(password);
+    row.used_at = nowIso;
+    for (const r of passwordResets.values()) {
+      if (r.user_id === user.id && !r.used_at) r.used_at = nowIso;
+    }
+    for (const [sid, uid] of sessions.entries()) {
+      if (uid === user.id) sessions.delete(sid);
+    }
+    setSessionCookie(req, res, '', 0);
+    res.json({ ok: true, message: 'Password updated. Please sign in with your new password.' });
   });
 
   app.post('/api/auth/logout', (req, res) => {
