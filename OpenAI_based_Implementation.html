@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BabaFintek Research — OpenAI Review Triage &amp; Implementation Plan</title>
+<meta name="description" content="Structured assessment of the independent OpenAI review of BabaFintek Research: what is correct, what to implement now, what to defer, and why." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --canvas: #f8f7f4;
+    --surface: #ffffff;
+    --surface-alt: #f1efea;
+    --line: #e4e2dc;
+    --ink: #181a1f;
+    --muted: #5e6470;
+    --accent: #144a86;
+    --accent-soft: #ebf1f8;
+    --up: #15803d;
+    --up-soft: #ecf7f0;
+    --warn: #92400e;
+    --warn-soft: #fbf4e6;
+    --down: #b91c1c;
+    --down-soft: #fceeef;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font: 15px/1.65 "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12.5px;
+    background: var(--surface-alt);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 32px 24px 72px; }
+
+  /* Header */
+  header.mast {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 36px 40px;
+  }
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    margin-bottom: 10px;
+  }
+  h1 {
+    font-family: "Fraunces", Georgia, serif;
+    font-size: clamp(28px, 4vw, 44px);
+    line-height: 1.1;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    margin: 0 0 14px;
+    max-width: 24ch;
+  }
+  .lead {
+    color: var(--muted);
+    font-size: 16px;
+    max-width: 72ch;
+    margin: 0;
+  }
+  .meta-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .meta-line strong { color: var(--ink); font-weight: 600; }
+
+  /* Jump nav */
+  nav.toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin: 18px 0 28px;
+    padding: 14px 20px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  nav.toc a { color: var(--muted); white-space: nowrap; }
+  nav.toc a:hover { color: var(--accent); text-decoration: none; }
+
+  /* Sections */
+  section {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 30px 34px;
+    margin: 18px 0;
+  }
+  h2 {
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    margin: 0 0 10px;
+    line-height: 1.25;
+  }
+  h3 {
+    font-size: 15.5px;
+    font-weight: 700;
+    margin: 22px 0 8px;
+    color: var(--ink);
+  }
+  p { margin: 8px 0 12px; }
+  .sub { color: var(--muted); font-size: 14px; margin-top: 0; }
+  ul, ol { padding-left: 20px; margin: 8px 0 12px; }
+  li { margin: 6px 0; }
+
+  /* Summary KPI strip */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0 6px;
+  }
+  .kpi {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px 18px;
+    background: var(--canvas);
+  }
+  .kpi .num {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 26px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    margin-bottom: 4px;
+  }
+  .kpi .lbl { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+  .kpi.now .num { color: var(--up); }
+  .kpi.defer .num { color: var(--warn); }
+  .kpi.done .num { color: var(--accent); }
+  .kpi.legal .num { color: var(--down); }
+
+  /* Notice boxes (hairline all-around, no thick left bar) */
+  .note {
+    border: 1px solid var(--line);
+    background: var(--canvas);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .note.warn { background: var(--warn-soft); border-color: rgba(146, 64, 14, 0.25); }
+  .note.accent { background: var(--accent-soft); border-color: rgba(20, 74, 134, 0.22); }
+  .note.up { background: var(--up-soft); border-color: rgba(21, 128, 61, 0.22); }
+
+  /* Grids */
+  .cols-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+  .cols-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }
+  .box {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px 18px;
+    background: var(--canvas);
+  }
+  .box h4 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .box p { margin: 0; font-size: 13.5px; color: var(--muted); }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 11px 13px;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th {
+    background: var(--surface-alt);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  tbody tr:hover { background: #fbfbfa; }
+
+  /* Unboxed semantic text labels (clean, high legibility) */
+  .verdict { font-weight: 700; white-space: nowrap; font-size: 12px; }
+  .v-now { color: var(--up); }
+  .v-partial { color: var(--accent); }
+  .v-defer { color: var(--warn); }
+  .v-legal { color: var(--down); }
+  .v-done { color: var(--accent); }
+  .mono { font-family: "JetBrains Mono", monospace; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  /* Footer */
+  footer {
+    margin-top: 28px;
+    padding: 16px 4px 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    border-top: 1px solid var(--line);
+  }
+
+  /* Filter toolbar for interactive triage table */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: var(--surface-alt);
+    padding: 4px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: 600 12px/1 "Plus Jakarta Sans", sans-serif;
+    padding: 7px 11px;
+    border-radius: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button.active {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+  .count-note { font-size: 12px; color: var(--muted); font-family: "JetBrains Mono", monospace; }
+
+  @media (max-width: 820px) {
+    .kpi-grid, .cols-2, .cols-3 { grid-template-columns: 1fr; }
+    header.mast, section { padding: 22px 18px; }
+    .wrap { padding: 18px 14px 50px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .wrap { max-width: none; padding: 0; }
+    header.mast, section { break-inside: avoid; }
+    nav.toc, .toolbar { display: none; }
+    a { color: inherit; text-decoration: underline; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <div class="eyebrow">Technical &amp; Product Triage Report · 27 December 2026</div>
+    <h1>OpenAI Review Assessment &amp; Implementation Plan</h1>
+    <p class="lead">
+      A practical, engineering-grounded breakdown of every comment in <code>Babafintek_OpenAI_review_820ee831.html</code>—identifying what is factually correct, what is already built in the live React/Cloudflare app, what we should implement now, and what should be deferred until traction and legal gates warrant it.
+    </p>
+    <div class="meta-line">
+      <span><strong>Source reviewed:</strong> Babafintek_OpenAI_review_820ee831.html</span>
+      <span><strong>Current live state:</strong> React + Tailwind + modular Worker on babafintek.com</span>
+      <span><strong>Current D1 data:</strong> 3 active stocks (DMART, OLECTRA, CAPLIPOINT) · 0 history</span>
+      <span><strong>Target Worker:</strong> babafintek-gais</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="Contents">
+    <a href="#summary">1. Executive Summary</a>
+    <a href="#accuracy">2. What the Review Got Right &amp; Context Gaps</a>
+    <a href="#matrix">3. Complete Comment Triage Matrix</a>
+    <a href="#implement">4. Implement Now (Phase 1 Scope)</a>
+    <a href="#defer">5. Defer &amp; Why</a>
+    <a href="#compliance">6. Regulatory Reality Check</a>
+    <a href="#schema">7. Additive Schema &amp; Security Specs</a>
+    <a href="#sequence">8. Recommended Execution Order</a>
+  </nav>
+
+  <!-- 1. Executive Summary -->
+  <section id="summary">
+    <h2>1. Executive Summary</h2>
+    <p class="sub">High-level verdict: the review is sharp on research integrity and lifecycle honesty, moderately useful on security, and intentionally over-scoped for a 3-stock, 0-history early-stage site.</p>
+
+    <div class="kpi-grid">
+      <div class="kpi done">
+        <div class="num">5</div>
+        <div class="lbl">Already solved in live build</div>
+      </div>
+      <div class="kpi now">
+        <div class="num">11</div>
+        <div class="lbl">Implement now (high ROI)</div>
+      </div>
+      <div class="kpi defer">
+        <div class="num">7</div>
+        <div class="lbl">Defer until scale/traction</div>
+      </div>
+      <div class="kpi legal">
+        <div class="num">3</div>
+        <div class="lbl">External legal/ops actions</div>
+      </div>
+    </div>
+
+    <div class="note accent">
+      <strong>Core takeaway:</strong> Do <em>not</em> pause development for 2 weeks of committee paperwork or build institutional Bloomberg-grade pipelines for 3 stocks. Instead, adopt the review's <strong>highest-leverage honesty improvements immediately</strong> (clear status taxonomy, thesis-risk fields, data timestamps, immutable audit log, sample-size warning, “Quality &amp; Risk” wording, OG image, mobile cards, CSP/CSRF hardening, and basic unit tests), while keeping complex corporate-action engines, paid data feeds, and EU/US licensing cleanly deferred until the site has real closed history and paying demand.
+    </div>
+  </section>
+
+  <!-- 2. Accuracy & Context Gaps -->
+  <section id="accuracy">
+    <h2>2. What the Review Got Right vs. Important Context Gaps</h2>
+    <div class="cols-2">
+      <div class="box">
+        <h4>Where the review is clearly right</h4>
+        <ul>
+          <li><strong>“Auto-archive when LTP &gt; buy_high” conflates states.</strong> A stock rallying past the buy band means <em>entry missed / above range</em>, not <em>target hit</em> or <em>completed trade</em>.</li>
+          <li><strong>“Safe stock” wording creates risk.</strong> No equity is safe; renaming to <em>12-point quality &amp; risk checklist</em> is strictly better and safer.</li>
+          <li><strong>3 active / 0 closed calls cannot justify a headline hit rate.</strong> Never show a misleading percentage on tiny sample sizes.</li>
+          <li><strong>Every recommendation needs invalidation criteria, timestamps &amp; sources.</strong> Investors need downside, thesis-break conditions, and quote freshness in under 60 seconds.</li>
+          <li><strong>Silent edits/deletes erode credibility.</strong> Append-only change logs and soft-delete / <em>Withdrawn</em> states protect track-record integrity.</li>
+          <li><strong>Yahoo Finance is not a guaranteed licensed commercial feed.</strong> Show delay/source labels and keep provider logic abstracted behind one interface.</li>
+          <li><strong>Disclaimer alone is not a legal shield</strong> if monetising or targeting India (SEBI), Germany/EU (MAR/MiFID II/GDPR), or US (SEC/RIA).</li>
+          <li><strong>No Open Graph social image</strong> was set in <code>index.html</code> (valid SEO/sharing catch).</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>Context gaps / over-engineering in the review</h4>
+        <ul>
+          <li><strong>It could not render the live site.</strong> Section 1 explicitly notes it only saw the old plan and a 1-line crawler result—it missed the live React redesign now running on <code>babafintek.com</code>.</li>
+          <li><strong>It assumes a multi-analyst institution today.</strong> Requiring Draft → Peer Review → Approval queues and a dedicated editorial board slows a 1–2 founder operation unnecessarily.</li>
+          <li><strong>“Existing schema unchanged” criticism misreads intent.</strong> We kept existing tables intact specifically to avoid data loss during the React migration. Additive migrations (new tables/columns) are completely safe now.</li>
+          <li><strong>Single-Worker modularity is already done.</strong> Our backend is already split into <code>worker/index.js</code>, <code>auth.js</code>, <code>db.js</code>, <code>market.js</code>, and <code>config.js</code>—not a giant monolithic file.</li>
+          <li><strong>Preview isolation is already enforced.</strong> <code>server.ts</code> preview routes never enter the Cloudflare Worker bundle (confirmed live: <code>previewMode: false</code> on <code>babafintek.com</code>).</li>
+          <li><strong>Some P0 security items are already present:</strong> Prepared D1 SQL bindings, PBKDF2-SHA256 (100k iterations), HttpOnly/SameSite cookies, OAuth <code>state</code> check, and server-side role checks on all admin endpoints.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Complete Triage Matrix -->
+  <section id="matrix">
+    <h2>3. Complete Review-Comment Triage Matrix</h2>
+    <p class="sub">Every concrete recommendation extracted from <code>Babafintek_OpenAI_review_820ee831.html</code>, mapped to our actual live codebase and prioritized.</p>
+
+    <div class="toolbar">
+      <div class="seg" role="tablist" aria-label="Filter review items">
+        <button type="button" class="active" data-filter="all">All (26)</button>
+        <button type="button" data-filter="now">Implement Now (11)</button>
+        <button type="button" data-filter="done">Already Done (5)</button>
+        <button type="button" data-filter="defer">Defer (7)</button>
+        <button type="button" data-filter="legal">Legal / External (3)</button>
+      </div>
+      <div class="count-note" id="visible-count">Showing 26 of 26 items</div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="triage-table">
+        <thead>
+          <tr>
+            <th style="width: 34px;">#</th>
+            <th>Review Comment (Source Section)</th>
+            <th>Is It Correct?</th>
+            <th style="width: 130px;">Decision</th>
+            <th>Rationale / Concrete Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- ALREADY DONE (5) -->
+          <tr data-cat="done">
+            <td class="mono">01</td>
+            <td><strong>Modular Worker architecture (§4D, §8)</strong><br />Separate auth, DB, market data, and routing instead of one giant file.</td>
+            <td>Yes</td>
+            <td><span class="verdict v-done">Already Done</span></td>
+            <td>Live Worker is already split into <code>worker/index.js</code>, <code>auth.js</code>, <code>db.js</code>, <code>market.js</code>, and <code>config.js</code>.</td>
+          </tr>
+          <tr data-cat="done">
+            <td class="mono">02</td>
+            <td><strong>Strict preview/production isolation (§5.6, §8)</strong><br />Preview sign-in and seeded 3 stocks must never ship in production.</td>
+            <td>Yes</td>
+            <td><span class="verdict v-done">Already Done</span></td>
+            <td><code>server.ts</code> is dev/preview only. Live <code>babafintek.com/api/auth/me</code> returns <code>previewMode: false</code> and has no preview-login route.</td>
+          </tr>
+          <tr data-cat="done">
+            <td class="mono">03</td>
+            <td><strong>Server-side auth, prepared SQL &amp; HttpOnly sessions (§8)</strong><br />Do not rely on React hiding Admin links; parameterise all SQL.</td>
+            <td>Yes</td>
+            <td><span class="verdict v-done">Already Done</span></td>
+            <td>Every <code>/api/admin/*</code> and member route checks session &amp; <code>is_admin</code> server-side; all D1 queries use <code>.bind(...)</code>; cookies are HttpOnly + Secure + SameSite=Lax on Cloudflare.</td>
+          </tr>
+          <tr data-cat="done">
+            <td class="mono">04</td>
+            <td><strong>Editorial typography &amp; dual-theme restraint (§3)</strong><br />Strong serif + sans + tabular mono, calm neutrals, semantic colours paired with text.</td>
+            <td>Yes</td>
+            <td><span class="verdict v-done">Already Done</span></td>
+            <td>Fraunces + Plus Jakarta Sans + JetBrains Mono (<code>tabular-nums</code>), light alabaster/dark graphite toggle, and text-paired status colours are live.</td>
+          </tr>
+          <tr data-cat="done">
+            <td class="mono">05</td>
+            <td><strong>Provider abstraction for Yahoo Finance (§7, §5.4)</strong><br />Isolate quote/chart fetching behind one module instead of scattering URLs.</td>
+            <td>Yes</td>
+            <td><span class="verdict v-done">Already Done</span></td>
+            <td>All Yahoo Finance calls live solely inside <code>worker/market.js</code> with exchange suffix mapping ready for NSE/BSE/NASDAQ/NYSE/XETRA.</td>
+          </tr>
+
+          <!-- IMPLEMENT NOW (11) -->
+          <tr data-cat="now">
+            <td class="mono">06</td>
+            <td><strong>Reframe “12-point safe-stock checklist” (§4A, §6)</strong><br />“Safe stock” implies capital protection that equities cannot guarantee.</td>
+            <td>Yes — critical</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Rename to <strong>“12-point quality &amp; risk checklist”</strong> and add a plain note that passing it does not guarantee capital preservation.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">07</td>
+            <td><strong>Fix “auto-archive if LTP &gt; buy_high” status model (§5.1)</strong><br />Price leaving buy band is “entry missed”, not a completed trade or success.</td>
+            <td>Yes — critical</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Introduce explicit statuses: <code>active_in_range</code>, <code>active_below_range</code>, <code>entry_missed</code>, <code>target_hit</code>, <code>stop_hit</code>, <code>expired</code>, <code>withdrawn</code>, <code>closed_manual</code>. Stop conflating above-band with closed profit.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">08</td>
+            <td><strong>Clarify horizon-expiry rule (§5.2, §7)</strong><br />Horizon expiry should prompt review or a declared rule, not silently judge Hit/Miss.</td>
+            <td>Yes — high value</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Move expired unresolved calls to <em>Review due</em> with a documented marking rule (closing price vs. peak intraday high clearly labelled).</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">09</td>
+            <td><strong>Structured research-note fields (§4B, §4C, §6)</strong><br />Add idea type, analyst/author, risks/invalidation, valuation summary, conflict disclosure &amp; sources.</td>
+            <td>Yes — high value</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Add optional additive D1 columns (<code>idea_type</code>, <code>analyst_name</code>, <code>entry_trigger</code>, <code>stop_type</code>, <code>invalidation_risks</code>, <code>valuation_note</code>, <code>conflict_disclosure</code>, <code>sources_json</code>) and display cleanly in the detail drawer.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">10</td>
+            <td><strong>Data freshness timestamps &amp; delay label (§3, §4C, §7)</strong><br />Never imply delayed quotes are live; show source and last-updated time.</td>
+            <td>Yes — high value</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Store <code>price_source</code> &amp; <code>price_observed_at</code> on refresh/save and render crisp unboxed notes like <em>“Delayed · Yahoo Finance · updated 26 Dec 2026”</em> on rows, drawer, and charts.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">11</td>
+            <td><strong>Append-only audit log &amp; soft-delete (§4D, §5.7, §7)</strong><br />Record who changed what &amp; previous/new values; prevent silent deletion of published calls.</td>
+            <td>Yes — critical</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Add <code>audit_log</code> + <code>recommendation_versions</code> tables via safe additive D1 migrations. Replace instant hard delete with <em>Withdraw (soft-delete)</em> on published calls, keeping hard delete strictly for drafts/test rows.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">12</td>
+            <td><strong>Minimum sample-size guardrail on hit rates (§5.3, §7)</strong><br />Never show misleading hit-rate percentages on 1–3 closed calls.</td>
+            <td>Yes — critical</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Display headline Hit Rate % only when judged sample <code>n &gt;= 10</code>; otherwise show <em>“Building record (X / 10 judged calls)”</em> alongside transparent individual outcomes and open mark-to-market status.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">13</td>
+            <td><strong>Plain-language glossary &amp; trust pages (§3, §5.11)</strong><br />Explain LTP, buy range, target, stop, upside, R:R + add About, Contact, Privacy &amp; Terms pages.</td>
+            <td>Yes — high value</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Add compact public routes/views for <em>Methodology &amp; Track-Record Rules</em>, <em>About / Contact</em>, <em>Privacy Notice</em>, and <em>Terms</em>, plus concise inline metric tooltips on table headers.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">14</td>
+            <td><strong>Social preview OG image, sitemap &amp; canonical meta (§3, §5.10)</strong><br />Crawl noted no <code>og:image</code>; add sharing card, sitemap &amp; canonical tags.</td>
+            <td>Yes — quick win</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Add a branded 1200×630 <code>public/og-image.png</code>, canonical URL, <code>og:image</code> / <code>twitter:image</code> tags in <code>index.html</code>, and <code>public/sitemap.xml</code>.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">15</td>
+            <td><strong>Responsive mobile research cards (§3)</strong><br />Convert wide horizontal tables into scannable cards on small screens.</td>
+            <td>Yes — great UX</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Keep crisp high-density tables on desktop (<code>md:block</code>) and render clean stacked summary cards on mobile (<code>md:hidden</code>) showing ticker, LTP, buy range meter, upside, and status at a glance.</td>
+          </tr>
+          <tr data-cat="now">
+            <td class="mono">16</td>
+            <td><strong>Security headers, CSRF Origin check, OAuth nonce &amp; unit tests (§5.9, §8)</strong><br />Add CSP, Origin validation on POSTs, OAuth nonce, and automated math tests.</td>
+            <td>Yes — essential</td>
+            <td><span class="verdict v-now">Implement Now</span></td>
+            <td>Add strict CSP in <code>worker/config.js</code>, verify <code>Origin</code> matches host on state-changing <code>POST /api/*</code> calls, add OAuth <code>nonce</code> validation, and add Vitest/Node unit tests for <code>format.ts</code> &amp; <code>market.js</code> calculations.</td>
+          </tr>
+
+          <!-- DEFER (7) -->
+          <tr data-cat="defer">
+            <td class="mono">17</td>
+            <td><strong>Corporate actions engine (§7)</strong><br />Automated splits, bonuses, dividends, mergers, delistings, symbol aliases, trading halts &amp; circuit limits.</td>
+            <td>Technically valid</td>
+            <td><span class="verdict v-defer">Defer (Phase 3+)</span></td>
+            <td>High engineering cost with near-zero return on 3 active stocks. Handle rare splits manually with an <code>audit_log</code> annotation until tracking 30+ names or multi-year backtests.</td>
+          </tr>
+          <tr data-cat="defer">
+            <td class="mono">18</td>
+            <td><strong>Paid institutional market-data vendor licenses (§5.4, §7)</strong><br />Licensed NSE/BSE commercial data feed replacing Yahoo Finance.</td>
+            <td>Valid before charging</td>
+            <td><span class="verdict v-defer">Defer (Pre-Monetisation)</span></td>
+            <td>Commercial NSE/BSE redistribution feeds cost thousands per month. Keep the free delayed feed + clear delay notices while free/early-stage; swap into <code>worker/market.js</code> before launching paid plans.</td>
+          </tr>
+          <tr data-cat="defer">
+            <td class="mono">19</td>
+            <td><strong>Full benchmark TRI, transaction costs, slippage &amp; max-drawdown portfolio simulator (§7)</strong><br />Nifty 500 TRI comparison, position-overlap &amp; cash simulation.</td>
+            <td>Valid at scale</td>
+            <td><span class="verdict v-defer">Defer (n &gt;= 15–20)</span></td>
+            <td>Meaningless with 0 archived calls. First capture immutable entry/exit prices and timestamps accurately; build benchmark/drawdown analytics once history reaches 15–20+ closed calls.</td>
+          </tr>
+          <tr data-cat="defer">
+            <td class="mono">20</td>
+            <td><strong>Multi-step Draft → Peer Review → Approval editorial workflow (§4A, §5)</strong><br />Separate analyst, reviewer, and publisher gates.</td>
+            <td>Valid for teams</td>
+            <td><span class="verdict v-defer">Defer (Team Growth)</span></td>
+            <td>Designed for larger research houses. For 1–2 founders, adding a simple <em>Draft / Published</em> toggle plus append-only edit logs delivers 90% of the discipline with minimal friction.</td>
+          </tr>
+          <tr data-cat="defer">
+            <td class="mono">21</td>
+            <td><strong>Separate <code>price_observations</code> &amp; <code>market_instruments</code> normalized tables (§7)</strong><br />Time-series price warehouse and canonical instrument master.</td>
+            <td>Valid at scale</td>
+            <td><span class="verdict v-defer">Defer (Multi-Asset)</span></td>
+            <td>Premature for 3 NSE equities; adds query complexity without immediate benefit. Add when introducing Mutual Fund NAV history or multi-exchange family portfolios.</td>
+          </tr>
+          <tr data-cat="defer">
+            <td class="mono">22</td>
+            <td><strong>Email verification, password reset &amp; notification preferences (§5.11)</strong><br />Transactional email pipeline and member alerts.</td>
+            <td>Valid UX feature</td>
+            <td><span class="verdict v-defer">Defer (Phase 2)</span></td>
+            <td>Requires configuring a transactional email vendor (e.g., Resend / Postmark) and DNS records (SPF/DKIM). Add once Google OAuth is enabled and member count grows past pilot testing.</td>
+          </tr>
+          <tr data-cat="defer">
+            <td class="mono">23</td>
+            <td><strong>Full i18n, market calendars, timezones &amp; US/EU entitlements (§5.12)</strong><br />Jurisdiction routing, multi-language UI, exchange holiday calendars.</td>
+            <td>Valid for expansion</td>
+            <td><span class="verdict v-defer">Defer (Year 1+)</span></td>
+            <td>Wait until international launch is legally cleared. Existing <code>currency</code>/<code>market</code>/<code>exchange</code> fields already keep the schema expansion-ready without carrying dead UI complexity today.</td>
+          </tr>
+
+          <!-- LEGAL / EXTERNAL (3) -->
+          <tr data-cat="legal">
+            <td class="mono">24</td>
+            <td><strong>India regulatory review — SEBI RA / IA classification (§9)</strong><br />Confirm whether educational/member ideas require SEBI registration.</td>
+            <td>Yes — critical</td>
+            <td><span class="verdict v-legal">Legal Action (Founder)</span></td>
+            <td>Cannot be solved in code. Consult an Indian securities lawyer <em>before</em> charging subscriptions or promoting stock calls publicly.</td>
+          </tr>
+          <tr data-cat="legal">
+            <td class="mono">25</td>
+            <td><strong>EU/Germany (MAR, MiFID II, GDPR) &amp; US (SEC/RIA) legal sign-off (§9)</strong><br />Written legal classification and formal GDPR processor/retention docs.</td>
+            <td>Yes — critical</td>
+            <td><span class="verdict v-legal">Legal Action (Before EU/US)</span></td>
+            <td>Do not market, monetise, or onboard German/US retail clients until counsel confirms exemptions or licensing. Add account export/delete endpoint before accepting EU personal data.</td>
+          </tr>
+          <tr data-cat="legal">
+            <td class="mono">26</td>
+            <td><strong>Staging environment, D1 backup drill &amp; monitoring alerts (§5.8–5.9, §8)</strong><br />Uptime monitor, error tracking, D1 export rehearsal &amp; rollback runbook.</td>
+            <td>Yes — good ops</td>
+            <td><span class="verdict v-legal">Ops Setup (Cloudflare)</span></td>
+            <td>Outside app code: set up Cloudflare D1 Time Travel / scheduled export backup, free uptime ping on <code>/api/health</code>, and a preview Worker branch before running large migrations.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 4. Implement Now Deep Dive -->
+  <section id="implement">
+    <h2>4. What We Should Implement Now (Right-Sized Phase 1 Scope)</h2>
+    <p class="sub">These changes directly elevate BabaFintek from a clean dashboard into a credible, transparent equity-research publication—without dragging out delivery or risking live D1 data.</p>
+
+    <div class="cols-3">
+      <div class="box">
+        <h4>A. Credibility &amp; Lifecycle Honesty</h4>
+        <p>Rename “Safe-Stock” to “Quality &amp; Risk” checklist. Separate <em>Entry missed (above range)</em> from <em>Target hit / Stop hit / Expired / Withdrawn</em>. Add Draft vs. Published state and <code>n &gt;= 10</code> guardrail before displaying headline hit-rate %.</p>
+      </div>
+      <div class="box">
+        <h4>B. Deeper Research Notes</h4>
+        <p>Add clean optional fields inside the Admin form and Stock Detail Drawer: Idea Type (Swing/Positional/Long-term), Analyst Name, Entry Trigger, Stop Type, Key Risks / Invalidation Conditions, Valuation Summary, Conflict Disclosure, Source Links, and Quote Freshness timestamp.</p>
+      </div>
+      <div class="box">
+        <h4>C. Immutable History &amp; Safety</h4>
+        <p>Create <code>recommendation_versions</code> and <code>audit_log</code> tables in D1 (additive only—existing 3 rows untouched). Replace instant hard delete on published calls with soft-delete (<em>Withdrawn</em>). Add CSP headers, POST Origin CSRF guard, OAuth nonce, OG image, mobile cards, and math unit tests.</p>
+      </div>
+    </div>
+
+    <div class="note up">
+      <strong>Estimated effort:</strong> All 11 “Implement Now” items can be shipped cleanly in <strong>two small, low-risk iterations</strong> directly through AI Studio → GitHub (<code>PraveenGudi-am/babaFinTek_GAIS</code>) → Cloudflare (<code>babafintek-gais</code>), keeping all 3 existing stocks intact.
+    </div>
+  </section>
+
+  <!-- 5. Defer & Why -->
+  <section id="defer">
+    <h2>5. What to Defer &amp; Why</h2>
+    <p class="sub">Good engineering means building only what earns its keep at the current stage—keeping clean extension hooks so nothing has to be rewritten later.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Deferred Feature</th>
+            <th>Why Wait?</th>
+            <th>Trigger to Revisit</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Automated corporate actions</strong><br />(splits, bonuses, dividends, halts)</td>
+            <td>Complex edge cases with zero value for 3 active stocks; manual note + audit log entry handles rare splits cleanly.</td>
+            <td>&gt; 30 active/historical tickers or multi-year automated backtests.</td>
+          </tr>
+          <tr>
+            <td><strong>Paid NSE/BSE commercial data license</strong></td>
+            <td>High recurring cost before any revenue; Yahoo delayed lookup works for prototyping when explicitly labelled delayed.</td>
+            <td>Before launching paid memberships or commercial redistribution.</td>
+          </tr>
+          <tr>
+            <td><strong>Benchmark TRI, costs, slippage &amp; max drawdown engine</strong></td>
+            <td>Currently 0 archived recommendations—charts would sit empty and add unused code complexity.</td>
+            <td>Once 15–20+ recommendations have closed with clean immutable prices.</td>
+          </tr>
+          <tr>
+            <td><strong>Multi-analyst peer-review workflow</strong></td>
+            <td>Slows down a 1–2 founder team unnecessarily. Simple Draft/Published + edit audit log covers 90% of accountability.</td>
+            <td>When hiring external analysts or scaling editorial contributors.</td>
+          </tr>
+          <tr>
+            <td><strong>Email verification &amp; reset flow</strong></td>
+            <td>Requires email provider setup, domain DNS records, and billing/deliverability maintenance.</td>
+            <td>After enabling Google OAuth and growing beyond pilot users.</td>
+          </tr>
+          <tr>
+            <td><strong>Normalized instrument master &amp; time-series warehouse</strong></td>
+            <td>Adds schema/join overhead prematurely for 3 NSE tickers.</td>
+            <td>When adding Mutual Fund NAV feeds, family portfolios, or US/EU equities.</td>
+          </tr>
+          <tr>
+            <td><strong>Full multi-region i18n &amp; market calendars</strong></td>
+            <td>Regulatory licensing in US/EU must precede product localization. Currency/exchange fields are already ready.</td>
+            <td>After obtaining US/EU legal clearance and confirmed user demand.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 6. Regulatory Reality Check -->
+  <section id="compliance">
+    <h2>6. Regulatory &amp; Trust Reality Check</h2>
+    <div class="note warn">
+      <strong>Important non-technical note (not legal advice):</strong> The OpenAI review is right on the substance of cross-border financial rules. A disclaimer stating <em>“not SEBI registered”</em> helps set reader expectations, <strong>but it does not automatically exempt a website from SEBI Research Analyst / Investment Adviser rules, EU MAR / MiFID II, or US SEC / state RIA rules</strong>—especially once paid subscriptions, public marketing, or personalised portfolio advice begin.
+    </div>
+    <ul>
+      <li><strong>Before charging money in India:</strong> Review the current SEBI Research Analysts Regulations (2014, as amended) and Investment Advisers Regulations with Indian securities counsel.</li>
+      <li><strong>Before onboarding EU / German users:</strong> Publish a GDPR privacy notice, identify the data controller, add <em>Export my data</em> / <em>Delete my account</em> actions, and review ESMA's investment-recommendation disclosure rules (MAR).</li>
+      <li><strong>Before onboarding US users:</strong> Obtain US counsel review on publisher vs. investment-adviser thresholds before offering paid or personalised stock/MF guidance.</li>
+      <li><strong>Safe immediate rule:</strong> Never use words like <em>“safe”</em>, <em>“guaranteed”</em>, <em>“assured return”</em>, or unverified hit-rate slogans anywhere on the site or social previews.</li>
+    </ul>
+  </section>
+
+  <!-- 7. Additive Schema & Security Specs -->
+  <section id="schema">
+    <h2>7. Technical Blueprint for “Implement Now” Upgrades</h2>
+    <p class="sub">All database additions are 100% additive (<code>CREATE TABLE IF NOT EXISTS</code> and nullable <code>ALTER TABLE ... ADD COLUMN</code>). Existing <code>users</code>, <code>sessions</code>, and the 3 live stocks (<code>DMART</code>, <code>OLECTRA</code>, <code>CAPLIPOINT</code>) are preserved untouched.</p>
+
+    <h3>A. Additive columns on <code>recommendations</code></h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Column</th><th>Type</th><th>Purpose</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="mono">publish_state</td><td class="mono">TEXT</td><td><code>draft</code> or <code>published</code> (defaults to <code>published</code> for existing rows).</td></tr>
+          <tr><td class="mono">lifecycle_status</td><td class="mono">TEXT</td><td><code>in_range</code>, <code>below_range</code>, <code>entry_missed</code>, <code>target_hit</code>, <code>stop_hit</code>, <code>expired</code>, <code>withdrawn</code>, <code>closed_manual</code>.</td></tr>
+          <tr><td class="mono">idea_type</td><td class="mono">TEXT</td><td><code>Swing</code>, <code>Positional</code>, <code>Long-term</code>, or <code>Event-driven</code>.</td></tr>
+          <tr><td class="mono">analyst_name</td><td class="mono">TEXT</td><td>Named author/accountable contributor for transparency.</td></tr>
+          <tr><td class="mono">entry_trigger</td><td class="mono">TEXT</td><td>e.g., <em>Limit order / closing basis inside buy band</em>.</td></tr>
+          <tr><td class="mono">stop_type</td><td class="mono">TEXT</td><td><code>Hard stop</code>, <code>Closing basis</code>, or <code>Thesis-based</code>.</td></tr>
+          <tr><td class="mono">invalidation_risks</td><td class="mono">TEXT</td><td>Specific reasons the thesis fails &amp; key downside risks.</td></tr>
+          <tr><td class="mono">valuation_note</td><td class="mono">TEXT</td><td>Valuation method, key assumptions &amp; date.</td></tr>
+          <tr><td class="mono">conflict_disclosure</td><td class="mono">TEXT</td><td>Analyst/owner holding or conflict disclosure per note.</td></tr>
+          <tr><td class="mono">sources_json</td><td class="mono">TEXT</td><td>JSON array of filing/report source links and retrieval dates.</td></tr>
+          <tr><td class="mono">price_source</td><td class="mono">TEXT</td><td>e.g., <code>Yahoo Finance (delayed)</code> or <code>Manual entry</code>.</td></tr>
+          <tr><td class="mono">price_observed_at</td><td class="mono">TEXT</td><td>ISO timestamp of last quote observation for freshness display.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>B. New append-only governance tables</h3>
+    <ul>
+      <li><code>recommendation_versions</code> — <code>(id, recommendation_id, version_num, snapshot_json, change_reason, actor_email, created_at)</code>. Captures an immutable snapshot on every publish or material edit.</li>
+      <li><code>audit_log</code> — <code>(id, actor_id, actor_email, action, entity_type, entity_id, before_json, after_json, reason, created_at)</code>. Logs create, edit, LTP update, status change, withdraw, restore, and delete actions.</li>
+    </ul>
+
+    <h3>C. Hardening &amp; UX additions</h3>
+    <ul>
+      <li><strong>CSP &amp; Security Headers:</strong> Add a clean <code>Content-Security-Policy</code> header in <code>worker/config.js</code> restricting script/font/image/connect origins appropriately while keeping Google Fonts and Recharts working smoothly.</li>
+      <li><strong>CSRF Origin Check:</strong> Reject cross-origin state-changing <code>POST /api/*</code> requests whose <code>Origin</code> header does not match <code>url.origin</code> (allowing requests without <code>Origin</code> only where appropriate for same-origin/non-browser checks).</li>
+      <li><strong>OAuth Nonce:</strong> Store and verify an OAuth <code>nonce</code> alongside <code>state</code> inside Google sign-in flow.</li>
+      <li><strong>Unit Tests:</strong> Automated tests verifying upside %, downside %, risk/reward, buy-range classification, realised return, and sample-size guardrail logic (<code>n &gt;= 10</code>).</li>
+    </ul>
+  </section>
+
+  <!-- 8. Execution Order -->
+  <section id="sequence">
+    <h2>8. Recommended Next Steps (Execution Order)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th style="width: 110px;">Step</th><th>Deliverable</th><th>Effort</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Iteration 1</strong><br /><span class="small">Trust &amp; UX</span></td>
+            <td>Rename to “12-point quality &amp; risk checklist”; separate <em>Entry missed</em> from closed outcomes; add <code>n &gt;= 10</code> hit-rate guardrail; add quote source/freshness display; add mobile research cards; add OG image + <code>sitemap.xml</code> + canonical meta; add <em>Methodology</em>, <em>About/Contact</em>, <em>Privacy</em> &amp; <em>Terms</em> views.</td>
+            <td class="mono">1 build turn</td>
+          </tr>
+          <tr>
+            <td><strong>Iteration 2</strong><br /><span class="small">Audit &amp; Security</span></td>
+            <td>Add additive D1 columns for rich research-note sections; add <code>recommendation_versions</code> &amp; <code>audit_log</code> tables + Admin audit view + soft-delete (<em>Withdraw</em>); add CSP header, POST Origin CSRF guard, OAuth nonce, and automated unit tests for core financial math.</td>
+            <td class="mono">1 build turn</td>
+          </tr>
+          <tr>
+            <td><strong>Ops (You)</strong><br /><span class="small">Cloudflare</span></td>
+            <td>Complete the switch to <strong><code>babafintek-gais</code></strong> (move domain &amp; secrets, delete old <code>damp-snow-5357</code>), confirm D1 backup export, and optionally enable Google OAuth secrets.</td>
+            <td class="mono">10 min</td>
+          </tr>
+          <tr>
+            <td><strong>Legal (You)</strong><br /><span class="small">Pre-revenue</span></td>
+            <td>Get written counsel review on Indian SEBI RA/IA applicability before charging fees, and EU/US legal sign-off before marketing or onboarding foreign residents.</td>
+            <td class="mono">Before launch</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    Prepared 27 December 2026 based on <code>Babafintek_OpenAI_review_820ee831.html</code> and the live BabaFintek Research codebase (React 19 + Tailwind v4 + modular Cloudflare Worker + D1). This engineering triage is not legal or investment advice.
+  </footer>
+</div>
+
+<script>
+  (function () {
+    const buttons = document.querySelectorAll('.seg button[data-filter]');
+    const rows = document.querySelectorAll('#triage-table tbody tr[data-cat]');
+    const counter = document.getElementById('visible-count');
+    const total = rows.length;
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const filter = btn.getAttribute('data-filter');
+        buttons.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        let shown = 0;
+        rows.forEach((row) => {
+          const match = filter === 'all' || row.getAttribute('data-cat') === filter;
+          row.style.display = match ? '' : 'none';
+          if (match) shown++;
+        });
+        if (counter) counter.textContent = 'Showing ' + shown + ' of ' + total + ' items';
+      });
+    });
+  })();
+</script>
+</body>
+</html>
