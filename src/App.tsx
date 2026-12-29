@@ -8,6 +8,7 @@ import { HomePage } from './pages/HomePage';
 import { AuthPage } from './pages/AuthPage';
 import { RecommendationsPage } from './pages/RecommendationsPage';
 import { HistoryPage } from './pages/HistoryPage';
+import { ChecklistPage } from './pages/ChecklistPage';
 import { AdminPage } from './pages/AdminPage';
 
 function normalizePath(raw: string): RoutePath {
@@ -16,6 +17,7 @@ function normalizePath(raw: string): RoutePath {
     clean === '/' ||
     clean === '/recommendations' ||
     clean === '/history' ||
+    clean === '/checklist' ||
     clean === '/admin' ||
     clean === '/login' ||
     clean === '/signup' ||
@@ -77,6 +79,8 @@ function AppRouter() {
     ) : (
       <AuthPage mode="login" initialError="Sign in to view history." onNavigate={navigate} />
     );
+  } else if (path === '/checklist') {
+    content = <ChecklistPage onNavigate={navigate} />;
   } else if (path === '/admin') {
     if (!user) {
       content = <AuthPage mode="login" initialError="Sign in to access the admin console." onNavigate={navigate} />;

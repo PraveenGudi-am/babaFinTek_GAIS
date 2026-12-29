@@ -10,10 +10,13 @@ type PriceRangeMeterProps = {
  * Calibrated horizontal price track displaying Stop Loss, Buy Band, Entry, LTP, and Target.
  */
 export function PriceRangeMeter({ rec, compact = false }: PriceRangeMeterProps) {
+  const isHistory = rec.status === 'history';
+  const markerPrice = isHistory ? rec.exit_price : rec.ltp;
+
   const candidates = [rec.buy_low, rec.buy_high];
   if (rec.stop_loss !== null) candidates.push(rec.stop_loss);
   if (rec.target !== null) candidates.push(rec.target);
-  if (rec.ltp !== null) candidates.push(rec.ltp);
+  if (markerPrice !== null) candidates.push(markerPrice);
   if (rec.entry_price !== null) candidates.push(rec.entry_price);
 
   const rawMin = Math.min(...candidates);
@@ -27,13 +30,15 @@ export function PriceRangeMeter({ rec, compact = false }: PriceRangeMeterProps) 
 
   const bandLeft = pos(rec.buy_low);
   const bandWidth = Math.max(2, pos(rec.buy_high) - bandLeft);
-  const ltpPos = rec.ltp !== null ? pos(rec.ltp) : null;
+  const markerPos = markerPrice !== null ? pos(markerPrice) : null;
   const stopPos = rec.stop_loss !== null ? pos(rec.stop_loss) : null;
   const targetPos = rec.target !== null ? pos(rec.target) : null;
   const entryPos = rec.entry_price !== null ? pos(rec.entry_price) : null;
 
-  const inRange = rec.ltp !== null && rec.ltp >= rec.buy_low && rec.ltp <= rec.buy_high;
-  const above = rec.ltp !== null && rec.ltp > rec.buy_high;
+  const inRange = !isHistory && rec.ltp !== null && rec.ltp >= rec.buy_low && rec.ltp <= rec.buy_high;
+  const above = !isHistory && rec.ltp !== null && rec.ltp > rec.buy_high;
+  const isSuccess = isHistory && (rec.result === 'Success' || (!rec.result && rec.outcome === 'Hit'));
+  const isFailure = isHistory && (rec.result === 'Failure' || (!rec.result && rec.outcome === 'Miss'));
 
   return (
     <div className={compact ? 'min-w-[148px] w-full max-w-[190px]' : 'w-full'}>
@@ -74,14 +79,24 @@ export function PriceRangeMeter({ rec, compact = false }: PriceRangeMeterProps) 
           />
         )}
 
-        {/* LTP marker */}
-        {ltpPos !== null && (
+        {/* Current LTP (active) or Exit price (history) marker */}
+        {markerPos !== null && (
           <div
-            title={`LTP: ${formatNumber(rec.ltp, rec.currency)}`}
+            title={`${isHistory ? 'Exit price' : 'LTP'}: ${formatNumber(markerPrice, rec.currency)}`}
             className={`absolute top-1/2 w-3 h-3 rounded-full border-2 border-surface -translate-x-1/2 -translate-y-1/2 shadow-xs ${
-              inRange ? 'bg-up' : above ? 'bg-accent' : 'bg-warn'
+              isHistory
+                ? isSuccess
+                  ? 'bg-up'
+                  : isFailure
+                  ? 'bg-down'
+                  : 'bg-muted'
+                : inRange
+                ? 'bg-up'
+                : above
+                ? 'bg-accent'
+                : 'bg-warn'
             }`}
-            style={{ left: `${ltpPos}%` }}
+            style={{ left: `${markerPos}%` }}
           />
         )}
       </div>

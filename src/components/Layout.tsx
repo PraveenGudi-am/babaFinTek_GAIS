@@ -8,6 +8,7 @@ export type RoutePath =
   | '/'
   | '/recommendations'
   | '/history'
+  | '/checklist'
   | '/admin'
   | '/login'
   | '/signup'
@@ -31,6 +32,7 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
     { label: 'Home', path: '/', show: true },
     { label: 'Recommendations', path: '/recommendations', show: Boolean(user) },
     { label: 'History', path: '/history', show: Boolean(user) },
+    { label: 'Checklist', path: '/checklist', show: true },
     { label: 'Admin', path: '/admin', show: Boolean(user?.is_admin) },
   ];
 
@@ -203,6 +205,14 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
                 className="hover:text-ink transition-colors cursor-pointer"
               >
                 Home
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => handleLink('/checklist')}
+                className="hover:text-ink transition-colors cursor-pointer"
+              >
+                Checklist
               </button>
               <span aria-hidden="true">·</span>
               <button

@@ -59,5 +59,12 @@ database_id = "bb36019c-9c63-47f8-85ab-52352b04ae80"
 #    wrangler secret put APPLE_PRIVATE_KEY    # Contents of AuthKey_*.p8
 #    Return URL: https://babafintek.com/auth/apple/callback
 
+[triggers]
+# Automatic post-market-close LTP refreshes (UTC, Mon-Fri):
+# - 10:15 UTC = 15:45 IST (NSE/BSE close 15:30 IST)
+# - 16:45 UTC = 17:45 CET / 18:45 CEST (XETRA close 17:30 local)
+# - 21:15 UTC = 16:15 EST / 17:15 EDT (NYSE/NASDAQ close 16:00 ET)
+crons = ["15 10 * * 1-5", "45 16 * * 1-5", "15 21 * * 1-5"]
+
 [observability]
 enabled = true

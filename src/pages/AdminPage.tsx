@@ -8,6 +8,8 @@ import {
   formatNumber,
   formatPct,
   formatRange,
+  getRangeStatus,
+  getRecResult,
   isDue,
   parseMonthsFromHorizon,
   pctFrom,
@@ -35,6 +37,7 @@ function emptyForm(): RecommendationInput {
     rec_date: todayIso(),
     target_date: '',
     outcome: '',
+    result: '',
   };
 }
 
@@ -59,6 +62,7 @@ function recToForm(rec: Recommendation): RecommendationInput {
     rec_date: rec.rec_date || todayIso(),
     target_date: rec.target_date || '',
     outcome: rec.outcome || '',
+    result: getRecResult(rec) || '',
   };
 }
 
@@ -218,7 +222,7 @@ export function AdminPage() {
             Admin console
           </h1>
           <p className="mt-2 text-sm text-muted">
-            Publish buy-range ideas, update last traded prices, classify outcomes, and manage archive.
+            Prices update automatically after market close (15:45 IST for NSE/BSE, plus EU/US close). Ideas move to History when target is achieved, stop loss is hit, or horizon date is reached.
           </p>
         </div>
 
@@ -281,7 +285,7 @@ export function AdminPage() {
                     <th className="py-3 px-3 text-right whitespace-nowrap">Stop</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Rec. date</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Horizon end</th>
-                    <th className="py-3 px-3 text-left whitespace-nowrap">Outcome</th>
+                    <th className="py-3 px-3 text-left whitespace-nowrap">Result</th>
                     <th className="py-3 px-4 text-left whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
@@ -289,6 +293,8 @@ export function AdminPage() {
                   {active.map((rec) => {
                     const due = isDue(rec);
                     const isBusy = busyId === rec.id;
+                    const rangeStatus = getRangeStatus(rec);
+                    const res = getRecResult(rec);
                     return (
                       <tr key={rec.id} className="hover:bg-canvas/70 transition-colors">
                         <td className="py-3 px-4">
@@ -305,8 +311,20 @@ export function AdminPage() {
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           {formatNumber(rec.high_price, rec.currency)}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs font-medium tabular-nums whitespace-nowrap">
-                          {formatNumber(rec.ltp, rec.currency)}
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded font-mono text-xs font-semibold tabular-nums ${
+                              rangeStatus === 'in-range'
+                                ? 'bg-up-soft text-up'
+                                : rangeStatus === 'above-range'
+                                ? 'bg-accent-soft text-accent'
+                                : rangeStatus === 'below-range'
+                                ? 'bg-warn-soft text-warn'
+                                : 'text-muted'
+                            }`}
+                          >
+                            {formatNumber(rec.ltp, rec.currency)}
+                          </span>
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           {formatNumber(rec.target, rec.currency)}
@@ -326,23 +344,23 @@ export function AdminPage() {
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => void handleQuickAction(rec, 'outcome', 'Hit')}
+                                onClick={() => void handleQuickAction(rec, 'result', 'Success')}
                                 className="px-2 py-1 text-xs rounded border border-up/40 bg-up-soft text-up font-medium cursor-pointer"
                               >
-                                Hit
+                                Success
                               </button>
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => void handleQuickAction(rec, 'outcome', 'Miss')}
+                                onClick={() => void handleQuickAction(rec, 'result', 'Failure')}
                                 className="px-2 py-1 text-xs rounded border border-down/40 bg-down-soft text-down font-medium cursor-pointer"
                               >
-                                Miss
+                                Failure
                               </button>
                             </div>
                           ) : (
-                            <span className={rec.outcome === 'Hit' ? 'text-up font-medium' : rec.outcome === 'Miss' ? 'text-down font-medium' : 'text-muted'}>
-                              {rec.outcome || '—'}
+                            <span className={res === 'Success' ? 'text-up font-medium' : res === 'Failure' ? 'text-down font-medium' : 'text-muted'}>
+                              {res || '—'}
                             </span>
                           )}
                         </td>
@@ -419,15 +437,24 @@ export function AdminPage() {
                   <tr className="border-b border-line bg-surface-alt/60 text-xs font-semibold text-muted">
                     <th className="py-3 px-4 text-left whitespace-nowrap">Stock</th>
                     <th className="py-3 px-3 text-right whitespace-nowrap">Exit price</th>
-                    <th className="py-3 px-3 text-left whitespace-nowrap">Outcome</th>
+                    <th className="py-3 px-3 text-left whitespace-nowrap">Result</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Closed on</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Reason</th>
                     <th className="py-3 px-4 text-left whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {history.map((rec) => (
-                    <tr key={rec.id} className="hover:bg-canvas/70">
+                  {history.map((rec) => {
+                    const res = getRecResult(rec);
+                    const isBusy = busyId === rec.id;
+                    const rowTone =
+                      res === 'Success'
+                        ? 'bg-up-soft/55 hover:bg-up-soft/85 border-l-4 border-l-up'
+                        : res === 'Failure'
+                        ? 'bg-down-soft/55 hover:bg-down-soft/85 border-l-4 border-l-down'
+                        : 'hover:bg-canvas/70 border-l-4 border-l-line';
+                    return (
+                    <tr key={rec.id} className={rowTone}>
                       <td className="py-3 px-4">
                         <div className="font-mono font-semibold text-ink">{rec.symbol}</div>
                         <div className="text-xs text-muted">{rec.name || '—'}</div>
@@ -435,10 +462,40 @@ export function AdminPage() {
                       <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
                         {formatNumber(rec.exit_price, rec.currency)}
                       </td>
-                      <td className="py-3 px-3 text-xs">
-                        <span className={rec.outcome === 'Hit' ? 'text-up font-medium' : rec.outcome === 'Miss' ? 'text-down font-medium' : 'text-muted'}>
-                          {rec.outcome || 'Pending'}
-                        </span>
+                      <td className="py-3 px-3 text-xs whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded font-semibold ${
+                              res === 'Success'
+                                ? 'bg-up-soft text-up border border-up/25'
+                                : res === 'Failure'
+                                ? 'bg-down-soft text-down border border-down/25'
+                                : 'bg-surface-alt text-muted'
+                            }`}
+                          >
+                            {res || 'Pending'}
+                          </span>
+                          {!res && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleQuickAction(rec, 'result', 'Success')}
+                                className="px-1.5 py-0.5 text-[11px] rounded border border-up/40 bg-up-soft text-up font-medium cursor-pointer"
+                              >
+                                Success
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleQuickAction(rec, 'result', 'Failure')}
+                                className="px-1.5 py-0.5 text-[11px] rounded border border-down/40 bg-down-soft text-down font-medium cursor-pointer"
+                              >
+                                Failure
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 font-mono text-xs tabular-nums text-muted">
                         {formatDate(rec.closed_at)}
@@ -470,7 +527,8 @@ export function AdminPage() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -669,15 +727,22 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Outcome</label>
+                  <label className="block text-xs font-semibold text-ink mb-1">Result</label>
                   <select
-                    value={form.outcome}
-                    onChange={(e) => setForm((p) => ({ ...p, outcome: e.target.value }))}
+                    value={form.result}
+                    onChange={(e) => {
+                      const nextResult = e.target.value;
+                      setForm((p) => ({
+                        ...p,
+                        result: nextResult,
+                        outcome: nextResult === 'Success' ? 'Hit' : nextResult === 'Failure' ? 'Miss' : '',
+                      }));
+                    }}
                     className="w-full px-3 py-2 text-sm rounded-md border border-line bg-canvas text-ink"
                   >
                     <option value="">Pending</option>
-                    <option value="Hit">Hit</option>
-                    <option value="Miss">Miss</option>
+                    <option value="Success">Success</option>
+                    <option value="Failure">Failure</option>
                   </select>
                 </div>
               </div>

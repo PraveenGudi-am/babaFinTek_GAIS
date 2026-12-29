@@ -38,6 +38,7 @@ type RecRow = {
   target_date: string | null;
   outcome: 'Hit' | 'Miss' | null;
   outcome_date: string | null;
+  result: 'Success' | 'Failure' | null;
   exit_price: number | null;
   exit_reason: string | null;
   closed_at: string | null;
@@ -81,6 +82,7 @@ const recommendations: RecRow[] = [
     target_date: null,
     outcome: null,
     outcome_date: null,
+    result: null,
     exit_price: null,
     exit_reason: null,
     closed_at: null,
@@ -111,6 +113,7 @@ const recommendations: RecRow[] = [
     target_date: null,
     outcome: null,
     outcome_date: null,
+    result: null,
     exit_price: null,
     exit_reason: null,
     closed_at: null,
@@ -141,6 +144,7 @@ const recommendations: RecRow[] = [
     target_date: null,
     outcome: null,
     outcome_date: null,
+    result: null,
     exit_price: null,
     exit_reason: null,
     closed_at: null,
@@ -326,6 +330,39 @@ function isSameOriginReq(req: express.Request): boolean {
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function evaluateLifecycle(params: {
+  ltp: number | null;
+  highPrice: number | null;
+  target: number | null;
+  stopLoss: number | null;
+  horizonEnd: string | null;
+}): {
+  shouldArchive: boolean;
+  exitReason: string | null;
+  outcome: 'Hit' | 'Miss' | null;
+  result: 'Success' | 'Failure' | null;
+} {
+  const today = todayIso();
+  const { ltp, highPrice, target, stopLoss, horizonEnd } = params;
+
+  if (target !== null && ((ltp !== null && ltp >= target) || (highPrice !== null && highPrice >= target))) {
+    return { shouldArchive: true, exitReason: 'Target achieved', outcome: 'Hit', result: 'Success' };
+  }
+  if (stopLoss !== null && ltp !== null && ltp <= stopLoss) {
+    return { shouldArchive: true, exitReason: 'Stop loss hit', outcome: 'Miss', result: 'Failure' };
+  }
+  if (horizonEnd && horizonEnd.slice(0, 10) <= today) {
+    const hit = target !== null && highPrice !== null && highPrice >= target;
+    return {
+      shouldArchive: true,
+      exitReason: 'Horizon date reached',
+      outcome: target !== null ? (hit ? 'Hit' : 'Miss') : null,
+      result: target !== null ? (hit ? 'Success' : 'Failure') : null,
+    };
+  }
+  return { shouldArchive: false, exitReason: null, outcome: null, result: null };
 }
 
 function parseCookies(header?: string) {
@@ -1190,7 +1227,8 @@ async function startServer() {
     }
     const rows = recommendations
       .filter((r) => r.status === 'history')
-      .sort((a, b) => (b.closed_at || '').localeCompare(a.closed_at || ''));
+      .sort((a, b) => (b.closed_at || '').localeCompare(a.closed_at || ''))
+      .map(({ day_change_pct: _omit, ...rest }) => rest);
     res.json({ rows });
   });
 
@@ -1282,12 +1320,19 @@ async function startServer() {
 
     const targetDate = String(body.target_date || '').trim() || (target !== null && highPrice !== null && highPrice >= target ? todayIso() : null);
     const rawOutcome = String(body.outcome || '').trim();
-    const outcome = rawOutcome === 'Hit' || rawOutcome === 'Miss' ? rawOutcome : null;
-    const outcomeDate = outcome ? (outcome !== existing?.outcome ? todayIso() : existing?.outcome_date || todayIso()) : null;
-    const outOfRange = ltp !== null && ltp > buyHigh;
+    const rawResult = String(body.result || '').trim();
+    let outcome: 'Hit' | 'Miss' | null = rawOutcome === 'Hit' || rawOutcome === 'Miss' ? rawOutcome : null;
+    let result: 'Success' | 'Failure' | null = rawResult === 'Success' || rawResult === 'Failure' ? rawResult : null;
+    if (result && !outcome) outcome = result === 'Success' ? 'Hit' : 'Miss';
+    if (outcome && !result) result = outcome === 'Hit' ? 'Success' : 'Failure';
+
+    const lifecycle = evaluateLifecycle({ ltp, highPrice, target, stopLoss, horizonEnd });
+    const finalOutcome = outcome || (lifecycle.shouldArchive ? lifecycle.outcome : null);
+    const finalResult = result || (lifecycle.shouldArchive ? lifecycle.result : null) || (finalOutcome === 'Hit' ? 'Success' : finalOutcome === 'Miss' ? 'Failure' : null);
+    const outcomeDate = finalOutcome ? (finalOutcome !== existing?.outcome ? todayIso() : existing?.outcome_date || todayIso()) : null;
 
     if (existing) {
-      const archivedNow = outOfRange && existing.status === 'active';
+      const archivedNow = lifecycle.shouldArchive && existing.status === 'active';
       const updated: RecRow = {
         ...existing,
         symbol,
@@ -1309,18 +1354,19 @@ async function startServer() {
         thesis: String(body.thesis || '').trim(),
         rec_date: recDate,
         target_date: targetDate,
-        outcome,
+        outcome: finalOutcome,
         outcome_date: outcomeDate,
+        result: finalResult,
         status: archivedNow ? 'history' : existing.status,
         exit_price: archivedNow ? ltp : existing.exit_price,
-        exit_reason: archivedNow ? 'Moved out of buying range' : existing.exit_reason,
+        exit_reason: archivedNow ? lifecycle.exitReason : existing.exit_reason,
         closed_at: archivedNow ? now : existing.closed_at,
         updated_at: now,
       };
       recommendations[existingIdx] = updated;
       res.json({
         recommendation: updated,
-        message: archivedNow ? `${symbol} saved and moved to history (price above buy range).` : `${symbol} updated.`,
+        message: archivedNow ? `${symbol} saved and moved to history (${lifecycle.exitReason}).` : `${symbol} updated.`,
       });
       return;
     }
@@ -1346,19 +1392,20 @@ async function startServer() {
       thesis: String(body.thesis || '').trim(),
       rec_date: recDate,
       target_date: targetDate,
-      outcome,
+      outcome: finalOutcome,
       outcome_date: outcomeDate,
-      status: outOfRange ? 'history' : 'active',
-      exit_price: outOfRange ? ltp : null,
-      exit_reason: outOfRange ? 'Moved out of buying range' : null,
-      closed_at: outOfRange ? now : null,
+      result: finalResult,
+      status: lifecycle.shouldArchive ? 'history' : 'active',
+      exit_price: lifecycle.shouldArchive ? ltp : null,
+      exit_reason: lifecycle.shouldArchive ? lifecycle.exitReason : null,
+      closed_at: lifecycle.shouldArchive ? now : null,
       created_at: now,
       updated_at: now,
     };
     recommendations.unshift(created);
     res.status(201).json({
       recommendation: created,
-      message: outOfRange ? `${symbol} added directly to history (price above buy range).` : `${symbol} published.`,
+      message: lifecycle.shouldArchive ? `${symbol} added directly to history (${lifecycle.exitReason}).` : `${symbol} published.`,
     });
   });
 
@@ -1400,16 +1447,33 @@ async function startServer() {
       res.json({ recommendation: rec, message: `${rec.symbol} restored to active.` });
       return;
     }
-    if (act === 'outcome') {
-      const value = String(req.body?.value || '').trim();
-      if (value !== 'Hit' && value !== 'Miss') {
-        res.status(400).json({ error: 'Invalid outcome value.' });
-        return;
+    if (act === 'outcome' || act === 'result') {
+      const raw = String(req.body?.value || '').trim();
+      let nextOutcome: 'Hit' | 'Miss' | null = null;
+      let nextResult: 'Success' | 'Failure' | null = null;
+      if (act === 'result') {
+        if (raw !== 'Success' && raw !== 'Failure' && raw !== '') {
+          res.status(400).json({ error: 'Invalid result value.' });
+          return;
+        }
+        nextResult = raw ? (raw as 'Success' | 'Failure') : null;
+        nextOutcome = nextResult === 'Success' ? 'Hit' : nextResult === 'Failure' ? 'Miss' : null;
+      } else {
+        if (raw !== 'Hit' && raw !== 'Miss' && raw !== '') {
+          res.status(400).json({ error: 'Invalid outcome value.' });
+          return;
+        }
+        nextOutcome = raw ? (raw as 'Hit' | 'Miss') : null;
+        nextResult = nextOutcome === 'Hit' ? 'Success' : nextOutcome === 'Miss' ? 'Failure' : null;
       }
-      rec.outcome = value;
-      rec.outcome_date = todayIso();
+      rec.outcome = nextOutcome;
+      rec.result = nextResult;
+      rec.outcome_date = nextOutcome ? todayIso() : null;
       rec.updated_at = now;
-      res.json({ recommendation: rec, message: `${rec.symbol} marked as target ${value.toLowerCase()}.` });
+      res.json({
+        recommendation: rec,
+        message: nextResult ? `${rec.symbol} marked as ${nextResult}.` : `${rec.symbol} result cleared to Pending.`,
+      });
       return;
     }
     if (act === 'ltp') {
@@ -1423,13 +1487,29 @@ async function startServer() {
       if (rec.target !== null && rec.high_price >= rec.target && !rec.target_date) {
         rec.target_date = todayIso();
       }
+      const lifecycle = evaluateLifecycle({
+        ltp,
+        highPrice: rec.high_price,
+        target: rec.target,
+        stopLoss: rec.stop_loss,
+        horizonEnd: rec.horizon_end,
+      });
+      if (lifecycle.outcome && !rec.outcome) {
+        rec.outcome = lifecycle.outcome;
+        rec.outcome_date = todayIso();
+      }
+      if (lifecycle.result && !rec.result) {
+        rec.result = lifecycle.result;
+      } else if (!rec.result && rec.outcome) {
+        rec.result = rec.outcome === 'Hit' ? 'Success' : 'Failure';
+      }
       rec.updated_at = now;
-      if (ltp > rec.buy_high) {
+      if (lifecycle.shouldArchive && rec.status === 'active') {
         rec.status = 'history';
         rec.exit_price = ltp;
-        rec.exit_reason = 'Moved out of buying range';
+        rec.exit_reason = lifecycle.exitReason;
         rec.closed_at = now;
-        res.json({ recommendation: rec, message: `${rec.symbol} is above its buy range and was moved to history.` });
+        res.json({ recommendation: rec, message: `${rec.symbol} moved to history (${lifecycle.exitReason}).` });
         return;
       }
       res.json({ recommendation: rec, message: `${rec.symbol} price updated.` });
@@ -1438,13 +1518,24 @@ async function startServer() {
     res.status(400).json({ error: 'Unknown action.' });
   });
 
-  app.post('/api/admin/refresh', async (req, res) => {
-    const user = getSessionUser(req);
-    if (!user || !user.is_admin) {
-      res.status(403).json({ error: 'Not authorised' });
-      return;
-    }
-    const active = recommendations.filter((r) => r.status === 'active');
+  const MARKET_CLOSE_SCHEDULE_UTC: Array<{ hour: number; minute: number; markets: string[]; label: string }> = [
+    { hour: 10, minute: 15, markets: ['IN'], label: 'NSE/BSE (15:45 IST)' },
+    { hour: 16, minute: 45, markets: ['DE'], label: 'XETRA (16:45 UTC)' },
+    { hour: 21, minute: 15, markets: ['US'], label: 'NYSE/NASDAQ (21:15 UTC)' },
+  ];
+
+  function resolveRecMarket(rec: RecRow): string {
+    const ex = String(rec.exchange || 'NSE').trim().toUpperCase();
+    return String(
+      rec.market || (ex === 'NASDAQ' || ex === 'NYSE' || ex === 'US' ? 'US' : ex === 'XETRA' || ex === 'DE' ? 'DE' : 'IN')
+    ).toUpperCase();
+  }
+
+  async function refreshActiveRecommendations(markets: string[] | null = null) {
+    const marketSet = markets && markets.length > 0 ? new Set(markets.map((m) => m.toUpperCase())) : null;
+    const active = recommendations.filter(
+      (r) => r.status === 'active' && (!marketSet || marketSet.has(resolveRecMarket(r)))
+    );
     let updated = 0;
     let archived = 0;
     let failed = 0;
@@ -1463,16 +1554,26 @@ async function startServer() {
       if (r.target !== null && r.high_price >= r.target && !r.target_date) {
         r.target_date = todayIso();
       }
-      if (!r.outcome && r.horizon_end && r.horizon_end <= todayIso() && r.target !== null) {
-        r.outcome = r.high_price >= r.target ? 'Hit' : 'Miss';
+      const lifecycle = evaluateLifecycle({
+        ltp: quote.price,
+        highPrice: r.high_price,
+        target: r.target,
+        stopLoss: r.stop_loss,
+        horizonEnd: r.horizon_end,
+      });
+      if (!r.outcome && lifecycle.outcome) {
+        r.outcome = lifecycle.outcome;
         r.outcome_date = todayIso();
         classified++;
       }
+      if (!r.result && (lifecycle.result || r.outcome)) {
+        r.result = lifecycle.result || (r.outcome === 'Hit' ? 'Success' : 'Failure');
+      }
       r.updated_at = now;
-      if (quote.price > r.buy_high) {
+      if (lifecycle.shouldArchive) {
         r.status = 'history';
         r.exit_price = quote.price;
-        r.exit_reason = 'Moved out of buying range';
+        r.exit_reason = lifecycle.exitReason;
         r.closed_at = now;
         archived++;
       } else {
@@ -1480,9 +1581,43 @@ async function startServer() {
       }
     }
 
+    return { updated, archived, classified, failed };
+  }
+
+  function startMarketCloseScheduler() {
+    const lastRunBySlot = new Map<string, string>();
+    const timer = setInterval(() => {
+      const now = new Date();
+      const day = now.getUTCDay(); // 0 = Sun, 6 = Sat
+      if (day === 0 || day === 6) return;
+      const dateKey = now.toISOString().slice(0, 10);
+      const hour = now.getUTCHours();
+      const minute = now.getUTCMinutes();
+
+      for (const slot of MARKET_CLOSE_SCHEDULE_UTC) {
+        if (hour === slot.hour && minute === slot.minute) {
+          const slotKey = slot.markets.join(',');
+          if (lastRunBySlot.get(slotKey) === dateKey) continue;
+          lastRunBySlot.set(slotKey, dateKey);
+          void refreshActiveRecommendations(slot.markets).then((summary) => {
+            console.log(`[auto-refresh] ${slot.label}:`, summary);
+          });
+        }
+      }
+    }, 30_000);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  app.post('/api/admin/refresh', async (req, res) => {
+    const user = getSessionUser(req);
+    if (!user || !user.is_admin) {
+      res.status(403).json({ error: 'Not authorised' });
+      return;
+    }
+    const summary = await refreshActiveRecommendations(null);
     res.json({
-      summary: { updated, archived, classified, failed },
-      message: `Prices refreshed: ${updated} updated, ${archived} archived, ${classified} outcomes set, ${failed} not found.`,
+      summary,
+      message: `Prices refreshed: ${summary.updated} updated, ${summary.archived} archived, ${summary.classified} outcomes set, ${summary.failed} not found.`,
     });
   });
 
@@ -1505,6 +1640,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`BabaFintek Research preview server listening on http://localhost:${PORT}`);
+    startMarketCloseScheduler();
   });
 }
 

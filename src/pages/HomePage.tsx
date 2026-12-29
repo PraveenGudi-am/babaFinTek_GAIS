@@ -7,84 +7,6 @@ type HomePageProps = {
   onNavigate: (path: RoutePath) => void;
 };
 
-const CHECKLIST_GROUPS = [
-  {
-    title: 'Business & Balance Sheet',
-    items: [
-      {
-        num: '01',
-        heading: 'Understand the business',
-        text: 'If you cannot explain in two sentences how the company makes money, skip it. Avoid businesses you cannot follow through a full cycle.',
-      },
-      {
-        num: '02',
-        heading: 'Check the balance sheet',
-        text: 'Low debt relative to equity, interest cover above 3x, and no rising pledge of promoter shares. Debt turns a bad year into permanent loss.',
-      },
-      {
-        num: '03',
-        heading: 'Insist on cash flow',
-        text: 'Operating cash flow should broadly track reported profit over 3–5 years. Persistent gaps between profit and cash are a warning sign.',
-      },
-      {
-        num: '04',
-        heading: 'Look at return ratios',
-        text: 'ROCE and ROE consistently above 15% through a cycle suggests real pricing power rather than a lucky year.',
-      },
-    ],
-  },
-  {
-    title: 'Valuation & Sizing',
-    items: [
-      {
-        num: '05',
-        heading: 'Buy within a range, not at any price',
-        text: 'Valuation is the risk you pay for. A good company bought at 60x earnings is a bad trade. Set a buy band and wait.',
-      },
-      {
-        num: '06',
-        heading: 'Size positions sensibly',
-        text: 'No single stock should be able to damage your portfolio. Many investors cap any one idea at 5–10% of capital.',
-      },
-      {
-        num: '07',
-        heading: 'Decide your exit before you enter',
-        text: 'Write down the target and stop loss at entry. A pre-committed exit removes emotion from the decision.',
-      },
-      {
-        num: '08',
-        heading: 'Stay liquid',
-        text: 'Prefer stocks with real daily traded value. Illiquid small caps can trap you in a fall with no buyer.',
-      },
-    ],
-  },
-  {
-    title: 'Discipline & Risk',
-    items: [
-      {
-        num: '09',
-        heading: 'Avoid the obvious traps',
-        text: 'Penny stocks, circular shareholding, frequent auditor resignations, and companies that keep raising money without returns.',
-      },
-      {
-        num: '10',
-        heading: 'Diversify across sectors',
-        text: 'Five banks are one bet, not five. Spread exposure across unrelated industries and market caps.',
-      },
-      {
-        num: '11',
-        heading: 'Track your own record',
-        text: 'Log every entry, exit and reason. Reviewing your own history is the fastest way to improve.',
-      },
-      {
-        num: '12',
-        heading: 'Never invest borrowed money',
-        text: 'Leverage converts a temporary drawdown into a permanent loss. Invest only what you can leave alone for years.',
-      },
-    ],
-  },
-];
-
 export function HomePage({ onNavigate }: HomePageProps) {
   const { user } = useAuth();
   const [imgFailed, setImgFailed] = useState(false);
@@ -107,8 +29,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </h1>
               <p className="mt-6 text-base md:text-lg text-muted leading-relaxed max-w-[60ch]">
                 Every idea is published with the price band we would accumulate in, a clear target,
-                a stop loss, and the thesis behind it. Once a stock leaves its buying range it moves
-                to history so the realised outcome stays transparent.
+                a stop loss, and the thesis behind it. Ideas stay active until the target is achieved,
+                stop loss is hit, or horizon date is reached.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -132,12 +54,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   </button>
                 )}
 
-                <a
-                  href="#checklist"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-md border border-line text-ink hover:bg-surface-alt transition-colors whitespace-nowrap shrink-0"
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/checklist')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-md border border-line text-ink hover:bg-surface-alt transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>Read the checklist</span>
-                </a>
+                </button>
               </div>
             </div>
 
@@ -223,49 +146,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
         </div>
       </section>
 
-      {/* 12-Point Safe-Stock Checklist */}
-      <section id="checklist" className="max-w-7xl mx-auto px-5 md:px-8 py-16">
-        <div className="max-w-2xl mb-12">
-          <h2 className="font-display text-3xl font-medium tracking-tight text-ink">
-            Good practices for picking safer stocks with lower risk
-          </h2>
-          <p className="mt-3 text-base text-muted leading-relaxed">
-            A twelve-point checklist worth running before you buy any equity, including our own
-            published ideas.
-          </p>
-        </div>
-
-        <div className="space-y-12">
-          {CHECKLIST_GROUPS.map((group) => (
-            <div key={group.title} className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10">
-              <div className="lg:col-span-3">
-                <h3 className="font-display text-lg font-medium text-ink lg:sticky lg:top-24">
-                  {group.title}
-                </h3>
-              </div>
-              <div className="lg:col-span-9 divide-y divide-line border-t border-b border-line">
-                {group.items.map((item) => (
-                  <div
-                    key={item.num}
-                    className="py-5 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-6 items-baseline"
-                  >
-                    <div className="sm:col-span-5 flex items-baseline gap-3">
-                      <span className="font-mono text-xs text-accent tabular-nums shrink-0">
-                        {item.num}
-                      </span>
-                      <h4 className="text-sm font-semibold text-ink">{item.heading}</h4>
-                    </div>
-                    <p className="sm:col-span-7 text-sm text-muted leading-relaxed">{item.text}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
       {/* Closing CTA */}
-      <section className="max-w-7xl mx-auto px-5 md:px-8 pb-6">
+      <section className="max-w-7xl mx-auto px-5 md:px-8 pt-12 pb-6">
         <div className="rounded-lg border border-line bg-surface p-8 md:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-xl">
             <h2 className="font-display text-2xl font-medium text-ink">

@@ -149,7 +149,7 @@ export function RecommendationsPage() {
           </h1>
           <p className="mt-2 text-sm text-muted max-w-2xl">
             Click any stock row to open the full thesis, price-range breakdown, and daily chart.
-            Ideas archive automatically once price rises above the buy band.
+            Ideas stay active until the target is achieved, stop loss is hit, or horizon date is reached.
           </p>
         </div>
 
@@ -395,8 +395,25 @@ export function RecommendationsPage() {
         </div>
       </div>
 
+      {/* LTP Color Legend */}
+      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted">
+        <span className="font-medium text-ink">LTP indicator:</span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-up" />
+          In buy range
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-warn" />
+          Below buy range
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-accent" />
+          Above buy range
+        </span>
+      </div>
+
       {/* Recommendations Table */}
-      <div className="mt-4 rounded-lg border border-line bg-surface overflow-hidden">
+      <div className="mt-3 rounded-lg border border-line bg-surface overflow-hidden">
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3].map((i) => (
@@ -440,7 +457,15 @@ export function RecommendationsPage() {
                     <tr
                       key={rec.id}
                       onClick={() => setSelected(rec)}
-                      className="hover:bg-canvas transition-colors cursor-pointer"
+                      className={`hover:bg-canvas transition-colors cursor-pointer border-l-2 ${
+                        status === 'in-range'
+                          ? 'border-l-up'
+                          : status === 'above-range'
+                          ? 'border-l-accent'
+                          : status === 'below-range'
+                          ? 'border-l-warn'
+                          : 'border-l-transparent'
+                      }`}
                     >
                       <td className="py-3.5 px-4 align-middle min-w-[175px]">
                         <div className="font-mono text-sm font-semibold text-ink">{rec.symbol}</div>
@@ -455,8 +480,20 @@ export function RecommendationsPage() {
                       <td className="py-3.5 px-3 min-w-[160px]">
                         <PriceRangeMeter rec={rec} compact />
                       </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs font-medium tabular-nums text-ink whitespace-nowrap">
-                        {formatNumber(rec.ltp, rec.currency)}
+                      <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded font-mono text-xs font-semibold tabular-nums ${
+                            status === 'in-range'
+                              ? 'bg-up-soft text-up'
+                              : status === 'above-range'
+                              ? 'bg-accent-soft text-accent'
+                              : status === 'below-range'
+                              ? 'bg-warn-soft text-warn'
+                              : 'text-muted'
+                          }`}
+                        >
+                          {formatNumber(rec.ltp, rec.currency)}
+                        </span>
                       </td>
                       <td
                         className={`py-3.5 px-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
@@ -497,7 +534,7 @@ export function RecommendationsPage() {
                               : 'text-muted'
                           }
                         >
-                          {rec.outcome || getRangeLabel(status)}
+                          {getRangeLabel(status)}
                         </span>
                       </td>
                     </tr>

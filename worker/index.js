@@ -42,6 +42,7 @@ import {
 } from './oauth.js';
 import {
   addMonths,
+  evaluateLifecycle,
   evaluateOutcome,
   fetchDailyCandles,
   fetchLtp,
@@ -74,12 +75,16 @@ async function handleAdminSave(request, env) {
   let horizonEnd = String(body.horizon_end || '').trim() || null;
   let targetDate = String(body.target_date || '').trim() || null;
   let outcome = String(body.outcome || '').trim() || null;
+  let result = String(body.result || '').trim() || null;
 
   if (!symbol) return json({ error: 'Stock symbol is required.' }, 400);
   if (buyLow === null || buyHigh === null || buyLow <= 0 || buyHigh < buyLow) {
     return json({ error: 'Enter a valid buy range (low <= high).' }, 400);
   }
   if (outcome && outcome !== 'Hit' && outcome !== 'Miss') outcome = null;
+  if (result && result !== 'Success' && result !== 'Failure') result = null;
+  if (result && !outcome) outcome = result === 'Success' ? 'Hit' : 'Miss';
+  if (outcome && !result) result = outcome === 'Hit' ? 'Success' : 'Failure';
 
   if (ltp === null) {
     const quote = await fetchLtp(symbol, exchange);
@@ -107,43 +112,48 @@ async function handleAdminSave(request, env) {
     highPrice = ltp;
   }
 
+  const lifecycle = evaluateLifecycle({ ltp, highPrice, target, stopLoss, horizonEnd });
+  const finalOutcome = outcome || (lifecycle.shouldArchive ? lifecycle.outcome : null);
+  const finalResult = result || (lifecycle.shouldArchive ? lifecycle.result : null) || (finalOutcome === 'Hit' ? 'Success' : finalOutcome === 'Miss' ? 'Failure' : null);
+
   if (!targetDate && target !== null && highPrice !== null && highPrice >= target) {
     targetDate = todayIso();
   }
 
   let outcomeDate = existing?.outcome_date || null;
-  if (outcome && outcome !== existing?.outcome) {
+  if (finalOutcome && finalOutcome !== existing?.outcome) {
     outcomeDate = todayIso();
+  } else if (!finalOutcome) {
+    outcomeDate = null;
   }
 
   const now = new Date().toISOString();
-  const outOfRange = ltp !== null && ltp > buyHigh;
 
   if (existing) {
-    if (outOfRange && existing.status === 'active') {
+    if (lifecycle.shouldArchive && existing.status === 'active') {
       await env.DB.prepare(
-        'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
+        'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, result=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
       )
         .bind(
           symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
-          entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, outcome,
-          outcomeDate, 'history', ltp, 'Moved out of buying range', now, now, existing.id
+          entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
+          outcomeDate, finalResult, 'history', ltp, lifecycle.exitReason, now, now, existing.id
         )
         .run();
       const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(existing.id).first();
       return json({
         recommendation: serializeRecommendation(updated),
-        message: `${symbol} saved and moved to history (price above buy range).`,
+        message: `${symbol} saved and moved to history (${lifecycle.exitReason}).`,
       });
     }
 
     await env.DB.prepare(
-      'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, updated_at=? WHERE id=?'
+      'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, result=?, updated_at=? WHERE id=?'
     )
       .bind(
         symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
-        entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, outcome,
-        outcomeDate, now, existing.id
+        entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
+        outcomeDate, finalResult, now, existing.id
       )
       .run();
     const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(existing.id).first();
@@ -151,33 +161,33 @@ async function handleAdminSave(request, env) {
   }
 
   const recId = newId();
-  if (outOfRange) {
+  if (lifecycle.shouldArchive) {
     await env.DB.prepare(
-      'INSERT INTO recommendations (id, symbol, name, sector, exchange, market, currency, buy_low, buy_high, target, stop_loss, ltp, entry_price, high_price, horizon, horizon_end, risk, thesis, rec_date, target_date, outcome, outcome_date, status, exit_price, exit_reason, closed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+      'INSERT INTO recommendations (id, symbol, name, sector, exchange, market, currency, buy_low, buy_high, target, stop_loss, ltp, entry_price, high_price, horizon, horizon_end, risk, thesis, rec_date, target_date, outcome, outcome_date, result, status, exit_price, exit_reason, closed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
     )
       .bind(
         recId, symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
-        entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, outcome,
-        outcomeDate, 'history', ltp, 'Moved out of buying range', now, now, now
+        entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
+        outcomeDate, finalResult, 'history', ltp, lifecycle.exitReason, now, now, now
       )
       .run();
     const created = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(recId).first();
     return json(
       {
         recommendation: serializeRecommendation(created),
-        message: `${symbol} added directly to history (price above buy range).`,
+        message: `${symbol} added directly to history (${lifecycle.exitReason}).`,
       },
       201
     );
   }
 
   await env.DB.prepare(
-    'INSERT INTO recommendations (id, symbol, name, sector, exchange, market, currency, buy_low, buy_high, target, stop_loss, ltp, entry_price, high_price, horizon, horizon_end, risk, thesis, rec_date, target_date, outcome, outcome_date, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+    'INSERT INTO recommendations (id, symbol, name, sector, exchange, market, currency, buy_low, buy_high, target, stop_loss, ltp, entry_price, high_price, horizon, horizon_end, risk, thesis, rec_date, target_date, outcome, outcome_date, result, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
   )
     .bind(
       recId, symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
-      entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, outcome,
-      outcomeDate, 'active', now, now
+      entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
+      outcomeDate, finalResult, 'active', now, now
     )
     .run();
   const created = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(recId).first();
@@ -218,18 +228,33 @@ async function handleAdminAction(id, request, env) {
     return json({ recommendation: serializeRecommendation(updated), message: `${rec.symbol} restored to active.` });
   }
 
-  if (act === 'outcome') {
-    const value = String(body.value || '').trim();
-    if (value !== 'Hit' && value !== 'Miss') {
-      return json({ error: 'Invalid outcome value.' }, 400);
+  if (act === 'outcome' || act === 'result') {
+    const raw = String(body.value || '').trim();
+    let nextOutcome = null;
+    let nextResult = null;
+    if (act === 'result') {
+      if (raw !== 'Success' && raw !== 'Failure' && raw !== '') {
+        return json({ error: 'Invalid result value.' }, 400);
+      }
+      nextResult = raw || null;
+      nextOutcome = nextResult === 'Success' ? 'Hit' : nextResult === 'Failure' ? 'Miss' : null;
+    } else {
+      if (raw !== 'Hit' && raw !== 'Miss' && raw !== '') {
+        return json({ error: 'Invalid outcome value.' }, 400);
+      }
+      nextOutcome = raw || null;
+      nextResult = nextOutcome === 'Hit' ? 'Success' : nextOutcome === 'Miss' ? 'Failure' : null;
     }
-    await env.DB.prepare('UPDATE recommendations SET outcome=?, outcome_date=?, updated_at=? WHERE id=?')
-      .bind(value, todayIso(), now, id)
+    const nextOutcomeDate = nextOutcome ? todayIso() : null;
+    await env.DB.prepare('UPDATE recommendations SET outcome=?, result=?, outcome_date=?, updated_at=? WHERE id=?')
+      .bind(nextOutcome, nextResult, nextOutcomeDate, now, id)
       .run();
     const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(id).first();
     return json({
       recommendation: serializeRecommendation(updated),
-      message: `${rec.symbol} marked as target ${value.toLowerCase()}.`,
+      message: nextResult
+        ? `${rec.symbol} marked as ${nextResult}.`
+        : `${rec.symbol} result cleared to Pending.`,
     });
   }
 
@@ -242,27 +267,35 @@ async function handleAdminAction(id, request, env) {
     const highPrice = evaluated.best;
     const hitTarget = highPrice !== null && rec.target !== null && rec.target !== undefined && highPrice >= Number(rec.target);
     const targetDate = rec.target_date || (hitTarget ? todayIso() : null);
-    const autoOutcome = evaluated.outcome;
+    const lifecycle = evaluateLifecycle({
+      ltp,
+      highPrice,
+      target: rec.target,
+      stopLoss: rec.stop_loss,
+      horizonEnd: rec.horizon_end,
+    });
+    const autoOutcome = evaluated.outcome || lifecycle.outcome;
     const outcome = rec.outcome || autoOutcome;
-    const outcomeDate = rec.outcome_date || (autoOutcome ? todayIso() : null);
+    const outcomeDate = rec.outcome_date || (outcome ? todayIso() : null);
+    const result = rec.result || lifecycle.result || (outcome === 'Hit' ? 'Success' : outcome === 'Miss' ? 'Failure' : null);
 
-    if (ltp > Number(rec.buy_high)) {
+    if (lifecycle.shouldArchive && rec.status === 'active') {
       await env.DB.prepare(
-        'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
+        'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, result=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
       )
-        .bind(ltp, highPrice, targetDate, outcome, outcomeDate, 'history', ltp, 'Moved out of buying range', now, now, id)
+        .bind(ltp, highPrice, targetDate, outcome, outcomeDate, result, 'history', ltp, lifecycle.exitReason, now, now, id)
         .run();
       const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(id).first();
       return json({
         recommendation: serializeRecommendation(updated),
-        message: `${rec.symbol} is above its buy range and was moved to history.`,
+        message: `${rec.symbol} moved to history (${lifecycle.exitReason}).`,
       });
     }
 
     await env.DB.prepare(
-      'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, updated_at=? WHERE id=?'
+      'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, result=?, updated_at=? WHERE id=?'
     )
-      .bind(ltp, highPrice, targetDate, outcome, outcomeDate, now, id)
+      .bind(ltp, highPrice, targetDate, outcome, outcomeDate, result, now, id)
       .run();
     const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(id).first();
     return json({ recommendation: serializeRecommendation(updated), message: `${rec.symbol} price updated.` });
@@ -271,9 +304,23 @@ async function handleAdminAction(id, request, env) {
   return json({ error: 'Unknown action.' }, 400);
 }
 
-async function handleRefreshAll(env) {
+const CRON_MARKET_MAP = {
+  '15 10 * * 1-5': ['IN'], // 15:45 IST (NSE/BSE close 15:30 IST)
+  '45 16 * * 1-5': ['DE'], // 17:45 CET / 18:45 CEST (XETRA close 17:30 local)
+  '15 21 * * 1-5': ['US'], // 16:15 EST / 17:15 EDT (NYSE/NASDAQ close 16:00 ET)
+};
+
+function resolveRecMarket(rec) {
+  const ex = String(rec.exchange || 'NSE').trim().toUpperCase();
+  return String(
+    rec.market || (ex === 'NASDAQ' || ex === 'NYSE' || ex === 'US' ? 'US' : ex === 'XETRA' || ex === 'DE' ? 'DE' : 'IN')
+  ).toUpperCase();
+}
+
+async function refreshActiveRecommendations(env, markets = null) {
   const rows = await env.DB.prepare("SELECT * FROM recommendations WHERE status = 'active'").all();
-  const list = rows.results || [];
+  const marketSet = Array.isArray(markets) && markets.length > 0 ? new Set(markets.map((m) => String(m).toUpperCase())) : null;
+  const list = (rows.results || []).filter((r) => !marketSet || marketSet.has(resolveRecMarket(r)));
   const now = new Date().toISOString();
   let updated = 0;
   let archived = 0;
@@ -291,32 +338,66 @@ async function handleRefreshAll(env) {
     const highPrice = evaluated.best;
     const hitTarget = highPrice !== null && r.target !== null && r.target !== undefined && highPrice >= Number(r.target);
     const targetDate = r.target_date || (hitTarget ? todayIso() : null);
-    const autoOutcome = evaluated.outcome;
+    const lifecycle = evaluateLifecycle({
+      ltp: price,
+      highPrice,
+      target: r.target,
+      stopLoss: r.stop_loss,
+      horizonEnd: r.horizon_end,
+    });
+    const autoOutcome = evaluated.outcome || lifecycle.outcome;
     const outcome = r.outcome || autoOutcome;
     const outcomeDate = r.outcome_date || (autoOutcome ? todayIso() : null);
-    if (autoOutcome) classified++;
+    const result = r.result || lifecycle.result || (outcome === 'Hit' ? 'Success' : outcome === 'Miss' ? 'Failure' : null);
+    if (autoOutcome && !r.outcome) classified++;
 
-    if (price > Number(r.buy_high)) {
+    if (lifecycle.shouldArchive) {
       await env.DB.prepare(
-        'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
+        'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, result=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
       )
-        .bind(price, highPrice, targetDate, outcome, outcomeDate, 'history', price, 'Moved out of buying range', now, now, r.id)
+        .bind(price, highPrice, targetDate, outcome, outcomeDate, result, 'history', price, lifecycle.exitReason, now, now, r.id)
         .run();
       archived++;
     } else {
       await env.DB.prepare(
-        'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, updated_at=? WHERE id=?'
+        'UPDATE recommendations SET ltp=?, high_price=?, target_date=?, outcome=?, outcome_date=?, result=?, updated_at=? WHERE id=?'
       )
-        .bind(price, highPrice, targetDate, outcome, outcomeDate, now, r.id)
+        .bind(price, highPrice, targetDate, outcome, outcomeDate, result, now, r.id)
         .run();
       updated++;
     }
   }
 
+  return { updated, archived, classified, failed, total: list.length };
+}
+
+async function handleRefreshAll(env) {
+  const summary = await refreshActiveRecommendations(env, null);
   return json({
-    summary: { updated, archived, classified, failed },
-    message: `Prices refreshed: ${updated} updated, ${archived} archived, ${classified} outcomes set, ${failed} not found.`,
+    summary: {
+      updated: summary.updated,
+      archived: summary.archived,
+      classified: summary.classified,
+      failed: summary.failed,
+    },
+    message: `Prices refreshed: ${summary.updated} updated, ${summary.archived} archived, ${summary.classified} outcomes set, ${summary.failed} not found.`,
   });
+}
+
+async function runScheduledRefresh(cron, env) {
+  if (!env || !env.DB) return;
+  await ensureSchema(env);
+  const markets = cron && CRON_MARKET_MAP[cron] ? CRON_MARKET_MAP[cron] : null;
+  const summary = await refreshActiveRecommendations(env, markets);
+  console.log(
+    JSON.stringify({
+      event: 'market_close_refresh',
+      cron: cron || 'manual',
+      markets: markets || 'ALL',
+      ...summary,
+      at: new Date().toISOString(),
+    })
+  );
 }
 
 export default {
@@ -475,5 +556,9 @@ export default {
     }
 
     return new Response('Static assets binding ASSETS is not configured.', { status: 500 });
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScheduledRefresh(event?.cron, env));
   },
 };

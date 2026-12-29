@@ -21,6 +21,7 @@ import {
   formatPct,
   formatRange,
   getRealisedReturn,
+  getRecResult,
 } from '../lib/format';
 import { StockDetailDrawer } from '../components/StockDetailDrawer';
 import type { Recommendation } from '../types';
@@ -31,7 +32,8 @@ export function HistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'Hit' | 'Miss' | 'pending'>('all');
+  const [resultFilter, setResultFilter] = useState<'all' | 'Success' | 'Failure' | 'pending'>('all');
+  const [reasonFilter, setReasonFilter] = useState('all');
   const [selected, setSelected] = useState<Recommendation | null>(null);
 
   useEffect(() => {
@@ -55,26 +57,33 @@ export function HistoryPage() {
   }, []);
 
   const stats = useMemo(() => {
-    const hits = rows.filter((r) => r.outcome === 'Hit').length;
-    const misses = rows.filter((r) => r.outcome === 'Miss').length;
-    const pending = rows.length - hits - misses;
-    const judged = hits + misses;
-    const hitRate = judged > 0 ? (hits / judged) * 100 : null;
+    const successes = rows.filter((r) => getRecResult(r) === 'Success').length;
+    const failures = rows.filter((r) => getRecResult(r) === 'Failure').length;
+    const pending = rows.length - successes - failures;
+    const judged = successes + failures;
+    const successRate = judged > 0 ? (successes / judged) * 100 : null;
     const returns = rows.map(getRealisedReturn).filter((v): v is number => v !== null);
     const avgReturn = returns.length ? returns.reduce((a, b) => a + b, 0) / returns.length : null;
-    return { total: rows.length, hits, misses, pending, hitRate, avgReturn };
+    return { total: rows.length, successes, failures, pending, successRate, avgReturn };
   }, [rows]);
+
+  const reasons = useMemo(
+    () => Array.from(new Set(rows.map((r) => r.exit_reason).filter((v): v is string => Boolean(v)))).sort(),
+    [rows]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
+      const res = getRecResult(r);
       if (q && !`${r.symbol} ${r.name} ${r.sector}`.toLowerCase().includes(q)) return false;
-      if (outcomeFilter === 'Hit' && r.outcome !== 'Hit') return false;
-      if (outcomeFilter === 'Miss' && r.outcome !== 'Miss') return false;
-      if (outcomeFilter === 'pending' && r.outcome) return false;
+      if (resultFilter === 'Success' && res !== 'Success') return false;
+      if (resultFilter === 'Failure' && res !== 'Failure') return false;
+      if (resultFilter === 'pending' && res !== null) return false;
+      if (reasonFilter !== 'all' && r.exit_reason !== reasonFilter) return false;
       return true;
     });
-  }, [rows, query, outcomeFilter]);
+  }, [rows, query, resultFilter, reasonFilter]);
 
   const isDark = theme === 'dark';
   const gridColor = isDark ? '#262C36' : '#E4E2DC';
@@ -84,8 +93,8 @@ export function HistoryPage() {
   const pendingColor = isDark ? '#64748B' : '#94A3B8';
 
   const outcomeData = [
-    { name: 'Hit', value: stats.hits, color: upColor },
-    { name: 'Miss', value: stats.misses, color: downColor },
+    { name: 'Success', value: stats.successes, color: upColor },
+    { name: 'Failure', value: stats.failures, color: downColor },
     { name: 'Pending', value: stats.pending, color: pendingColor },
   ].filter((d) => d.value > 0);
 
@@ -102,8 +111,8 @@ export function HistoryPage() {
             History &amp; track record
           </h1>
           <p className="mt-2 text-sm text-muted max-w-2xl">
-            Ideas that have left their buying range, archived with exit price, peak high reached,
-            and realised return measured from entry price (or buy-range midpoint).
+            Ideas closed after achieving target, hitting stop loss, or reaching their horizon date,
+            with exit price, realised return, and Success/Failure classification.
           </p>
         </div>
 
@@ -132,9 +141,9 @@ export function HistoryPage() {
           </p>
         </div>
         <div className="rounded-lg border border-line bg-surface p-5">
-          <p className="text-xs text-muted">Hit rate</p>
+          <p className="text-xs text-muted">Success rate</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-up">
-            {loading ? '—' : stats.hitRate !== null ? `${stats.hitRate.toFixed(0)}%` : '—'}
+            {loading ? '—' : stats.successRate !== null ? `${stats.successRate.toFixed(0)}%` : '—'}
           </p>
         </div>
         <div className="rounded-lg border border-line bg-surface p-5">
@@ -148,9 +157,9 @@ export function HistoryPage() {
           </p>
         </div>
         <div className="rounded-lg border border-line bg-surface p-5">
-          <p className="text-xs text-muted">Hits / Misses</p>
+          <p className="text-xs text-muted">Success / Failure</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-ink">
-            {loading ? '—' : `${stats.hits} / ${stats.misses}`}
+            {loading ? '—' : `${stats.successes} / ${stats.failures}`}
           </p>
         </div>
       </div>
@@ -159,8 +168,8 @@ export function HistoryPage() {
       {!loading && rows.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-6">
           <div className="lg:col-span-5 rounded-lg border border-line bg-surface p-5">
-            <h2 className="text-sm font-semibold text-ink">Outcome breakdown</h2>
-            <p className="text-xs text-muted mt-0.5">Target hit vs. miss verdicts</p>
+            <h2 className="text-sm font-semibold text-ink">Result breakdown</h2>
+            <p className="text-xs text-muted mt-0.5">Success vs. failure verdicts</p>
             <div className="flex items-center gap-6 mt-4 min-h-[180px]">
               <div className="w-[150px] h-[150px] shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
@@ -239,32 +248,50 @@ export function HistoryPage() {
       {/* Filter Toolbar */}
       {!loading && rows.length > 0 && (
         <div className="mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-xs">
-            <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search archived stocks..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-md border border-line bg-surface text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
-            />
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="relative flex-1 min-w-[200px] max-w-xs">
+              <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search archived stocks..."
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-md border border-line bg-surface text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+              />
+            </div>
+
+            {reasons.length > 0 && (
+              <select
+                value={reasonFilter}
+                onChange={(e) => setReasonFilter(e.target.value)}
+                aria-label="Filter by exit reason"
+                className="px-3 py-2 text-sm rounded-md border border-line bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"
+              >
+                <option value="all">All exit reasons</option>
+                {reasons.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {reason}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="inline-flex items-center p-1 rounded-md bg-surface-alt border border-line self-start sm:self-auto">
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'Hit', label: 'Hit' },
-                { id: 'Miss', label: 'Miss' },
+                { id: 'Success', label: 'Success' },
+                { id: 'Failure', label: 'Failure' },
                 { id: 'pending', label: 'Pending' },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setOutcomeFilter(tab.id)}
+                onClick={() => setResultFilter(tab.id)}
                 className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                  outcomeFilter === tab.id ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
+                  resultFilter === tab.id ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
                 }`}
               >
                 {tab.label}
@@ -286,8 +313,8 @@ export function HistoryPage() {
           <div className="px-6 py-16 text-center">
             <h2 className="font-display text-2xl text-ink">No archived recommendations yet</h2>
             <p className="mt-2 text-sm text-muted max-w-md mx-auto leading-relaxed">
-              Once an active stock moves above its buy range or is archived by an admin, it appears
-              here automatically with exit price, realised return, and hit/miss analytics.
+              Once an active stock achieves its target, hits its stop loss, reaches its horizon date,
+              or is archived by an admin, it appears here with realised return and Success/Failure analytics.
             </p>
           </div>
         ) : filtered.length === 0 ? (
@@ -306,7 +333,7 @@ export function HistoryPage() {
                   <th className="py-3 px-3 text-right whitespace-nowrap">High</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Exit</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Return</th>
-                  <th className="py-3 px-3 text-left whitespace-nowrap">Outcome</th>
+                  <th className="py-3 px-3 text-left whitespace-nowrap">Result</th>
                   <th className="py-3 px-3 text-left whitespace-nowrap">Closed on</th>
                   <th className="py-3 px-4 text-left whitespace-nowrap">Reason</th>
                 </tr>
@@ -314,11 +341,18 @@ export function HistoryPage() {
               <tbody className="divide-y divide-line">
                 {filtered.map((rec) => {
                   const ret = getRealisedReturn(rec);
+                  const res = getRecResult(rec);
+                  const rowTone =
+                    res === 'Success'
+                      ? 'bg-up-soft/55 hover:bg-up-soft/85 border-l-4 border-l-up'
+                      : res === 'Failure'
+                      ? 'bg-down-soft/55 hover:bg-down-soft/85 border-l-4 border-l-down'
+                      : 'hover:bg-canvas border-l-4 border-l-line';
                   return (
                     <tr
                       key={rec.id}
                       onClick={() => setSelected(rec)}
-                      className="hover:bg-canvas transition-colors cursor-pointer"
+                      className={`transition-colors cursor-pointer ${rowTone}`}
                     >
                       <td className="py-3.5 px-4">
                         <div className="font-mono font-semibold text-ink">{rec.symbol}</div>
@@ -346,21 +380,21 @@ export function HistoryPage() {
                       </td>
                       <td className="py-3.5 px-3 text-xs whitespace-nowrap">
                         <span
-                          className={
-                            rec.outcome === 'Hit'
-                              ? 'text-up font-medium'
-                              : rec.outcome === 'Miss'
-                              ? 'text-down font-medium'
-                              : 'text-muted'
-                          }
+                          className={`inline-flex items-center px-2 py-0.5 rounded font-semibold ${
+                            res === 'Success'
+                              ? 'bg-up-soft text-up border border-up/25'
+                              : res === 'Failure'
+                              ? 'bg-down-soft text-down border border-down/25'
+                              : 'bg-surface-alt text-muted'
+                          }`}
                         >
-                          {rec.outcome || 'Pending'}
+                          {res || 'Pending'}
                         </span>
                       </td>
                       <td className="py-3.5 px-3 font-mono text-xs tabular-nums text-muted whitespace-nowrap">
                         {formatDate(rec.closed_at)}
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-muted">{rec.exit_reason || '—'}</td>
+                      <td className="py-3.5 px-4 text-xs text-muted whitespace-nowrap">{rec.exit_reason || '—'}</td>
                     </tr>
                   );
                 })}

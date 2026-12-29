@@ -21,6 +21,7 @@ import {
   getRangeLabel,
   getRangeStatus,
   getRealisedReturn,
+  getRecResult,
   getRiskReward,
   pctFrom,
 } from '../lib/format';
@@ -92,11 +93,13 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
   const upColor = isDark ? '#4ADE80' : '#15803D';
   const downColor = isDark ? '#F87171' : '#B91C1C';
 
-  const upside = pctFrom(rec.target, rec.ltp);
-  const downside = pctFrom(rec.stop_loss, rec.ltp);
-  const rr = getRiskReward(rec);
+  const isHistory = rec.status === 'history';
+  const upside = isHistory ? null : pctFrom(rec.target, rec.ltp);
+  const downside = isHistory ? null : pctFrom(rec.stop_loss, rec.ltp);
+  const rr = isHistory ? null : getRiskReward(rec);
   const rangeStatus = getRangeStatus(rec);
-  const realised = rec.status === 'history' ? getRealisedReturn(rec) : null;
+  const result = getRecResult(rec);
+  const realised = isHistory ? getRealisedReturn(rec) : null;
 
   const yDomain: [number, number] | ['auto', 'auto'] = (() => {
     if (!chart?.points.length) return ['auto', 'auto'];
@@ -134,7 +137,11 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
               <span
                 className={
                   rec.status === 'history'
-                    ? 'text-muted'
+                    ? result === 'Success'
+                      ? 'text-up font-medium'
+                      : result === 'Failure'
+                      ? 'text-down font-medium'
+                      : 'text-muted'
                     : rangeStatus === 'in-range'
                     ? 'text-up font-medium'
                     : rangeStatus === 'above-range'
@@ -142,7 +149,7 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
                     : 'text-warn font-medium'
                 }
               >
-                {rec.status === 'history' ? 'Archived' : getRangeLabel(rangeStatus)}
+                {rec.status === 'history' ? (result ? `Archived · ${result}` : 'Archived') : getRangeLabel(rangeStatus)}
               </span>
             </div>
             <h2 className="mt-1 font-display text-2xl font-medium text-ink truncate">
@@ -167,44 +174,91 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
         <div className="flex-1 overflow-y-auto px-6 py-6 space-y-7">
           {/* Headline metrics */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-5 pb-6 border-b border-line">
-            <div>
-              <p className="text-xs text-muted">Last traded price</p>
-              <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
-                {formatPrice(rec.ltp, rec.currency)}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">{rec.status === 'history' ? 'Realised return' : 'Upside to target'}</p>
-              <p
-                className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
-                  (rec.status === 'history' ? realised : upside) === null
-                    ? 'text-muted'
-                    : (rec.status === 'history' ? realised! : upside!) >= 0
-                    ? 'text-up'
-                    : 'text-down'
-                }`}
-              >
-                {rec.status === 'history' ? formatPct(realised) : formatPct(upside)}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Downside to stop</p>
-              <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-down">
-                {formatPct(downside)}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Risk / Reward</p>
-              <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
-                {rr !== null ? `1 : ${rr.toFixed(2)}` : '—'}
-              </p>
-            </div>
+            {isHistory ? (
+              <>
+                <div>
+                  <p className="text-xs text-muted">Exit price</p>
+                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
+                    {formatPrice(rec.exit_price, rec.currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Realised return</p>
+                  <p
+                    className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                      realised === null ? 'text-muted' : realised >= 0 ? 'text-up' : 'text-down'
+                    }`}
+                  >
+                    {formatPct(realised)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Peak high</p>
+                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
+                    {formatPrice(rec.high_price, rec.currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Result</p>
+                  <p
+                    className={`mt-1 font-mono text-xl font-semibold ${
+                      result === 'Success' ? 'text-up' : result === 'Failure' ? 'text-down' : 'text-muted'
+                    }`}
+                  >
+                    {result || 'Pending'}
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <p className="text-xs text-muted">Last traded price</p>
+                  <p
+                    className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                      rangeStatus === 'in-range'
+                        ? 'text-up'
+                        : rangeStatus === 'above-range'
+                        ? 'text-accent'
+                        : rangeStatus === 'below-range'
+                        ? 'text-warn'
+                        : 'text-ink'
+                    }`}
+                  >
+                    {formatPrice(rec.ltp, rec.currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Upside to target</p>
+                  <p
+                    className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                      upside === null ? 'text-muted' : upside >= 0 ? 'text-up' : 'text-down'
+                    }`}
+                  >
+                    {formatPct(upside)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Downside to stop</p>
+                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-down">
+                    {formatPct(downside)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Risk / Reward</p>
+                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
+                    {rr !== null ? `1 : ${rr.toFixed(2)}` : '—'}
+                  </p>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Interactive Range Visual */}
           <div>
             <div className="flex items-baseline justify-between mb-2">
-              <h3 className="text-sm font-semibold text-ink">Price position vs. buy band</h3>
+              <h3 className="text-sm font-semibold text-ink">
+                {isHistory ? 'Exit price vs. buy band' : 'Price position vs. buy band'}
+              </h3>
               <span className="text-xs font-mono tabular-nums text-muted">
                 Buy {formatRange(rec.buy_low, rec.buy_high, rec.currency)}
               </span>
@@ -329,7 +383,7 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
                 { label: 'Recommendation date', value: formatDate(rec.rec_date), mono: true },
                 { label: 'Horizon end', value: formatDate(rec.horizon_end), mono: true },
                 { label: 'Target hit date', value: formatDate(rec.target_date), mono: true },
-                { label: 'Outcome', value: rec.outcome || 'Pending', mono: false },
+                { label: 'Result', value: result || 'Pending', mono: false },
                 ...(rec.status === 'history'
                   ? [
                       { label: 'Exit price', value: formatPrice(rec.exit_price, rec.currency), mono: true },

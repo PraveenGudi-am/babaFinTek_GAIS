@@ -44,7 +44,7 @@ export async function ensureSchema(env) {
         'buy_low REAL, buy_high REAL, target REAL, stop_loss REAL, ltp REAL, ' +
         'entry_price REAL, high_price REAL, horizon TEXT, horizon_end TEXT, risk TEXT, thesis TEXT, ' +
         'status TEXT NOT NULL DEFAULT \'active\', ' +
-        'rec_date TEXT, target_date TEXT, outcome TEXT, outcome_date TEXT, ' +
+        'rec_date TEXT, target_date TEXT, outcome TEXT, outcome_date TEXT, result TEXT, ' +
         'exit_price REAL, exit_reason TEXT, closed_at TEXT, created_at TEXT, updated_at TEXT)'
     ),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_rec_status ON recommendations (status)'),
@@ -70,14 +70,25 @@ export async function ensureSchema(env) {
     'ALTER TABLE recommendations ADD COLUMN market TEXT',
     'ALTER TABLE users ADD COLUMN role TEXT',
     'ALTER TABLE users ADD COLUMN password_updated_at TEXT',
+    'ALTER TABLE recommendations ADD COLUMN result TEXT',
+    'CREATE INDEX IF NOT EXISTS idx_rec_result ON recommendations (result)',
   ];
 
   for (const sql of migrations) {
     try {
       await env.DB.prepare(sql).run();
     } catch {
-      // Column already exists on this D1 database.
+      // Column or index already exists on this D1 database.
     }
+  }
+
+  // Non-destructive backfill for legacy rows that already have outcome Hit/Miss.
+  try {
+    await env.DB.prepare(
+      "UPDATE recommendations SET result = CASE WHEN outcome = 'Hit' THEN 'Success' WHEN outcome = 'Miss' THEN 'Failure' END WHERE result IS NULL AND outcome IN ('Hit', 'Miss')"
+    ).run();
+  } catch {
+    // Safe no-op.
   }
 
   schemaReady = true;
@@ -125,6 +136,7 @@ export function serializeRecommendation(row) {
     target_date: row.target_date || null,
     outcome: row.outcome || null,
     outcome_date: row.outcome_date || null,
+    result: row.result || (row.outcome === 'Hit' ? 'Success' : row.outcome === 'Miss' ? 'Failure' : null),
     exit_price: row.exit_price ?? null,
     exit_reason: row.exit_reason || null,
     closed_at: row.closed_at || null,

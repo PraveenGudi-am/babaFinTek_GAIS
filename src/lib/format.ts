@@ -107,6 +107,13 @@ export function getRealisedReturn(rec: Recommendation): number | null {
   return pctFrom(rec.exit_price, base);
 }
 
+export function getRecResult(rec: Pick<Recommendation, 'result' | 'outcome'>): 'Success' | 'Failure' | null {
+  if (rec.result === 'Success' || rec.result === 'Failure') return rec.result;
+  if (rec.outcome === 'Hit') return 'Success';
+  if (rec.outcome === 'Miss') return 'Failure';
+  return null;
+}
+
 export function addMonthsToIso(isoDate: string, months: number): string | null {
   const [y, m, d] = String(isoDate || '').slice(0, 10).split('-').map(Number);
   if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;

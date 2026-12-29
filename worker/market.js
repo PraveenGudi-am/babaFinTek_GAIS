@@ -178,13 +178,52 @@ export async function evaluateOutcome(rec, price) {
   let best = Math.max(Number(rec.high_price) || 0, Number(price) || 0);
   let outcome = null;
   const hasTarget = rec.target !== null && rec.target !== undefined;
-  const expired = rec.horizon_end && String(rec.horizon_end) <= todayIso();
+  const hasStop = rec.stop_loss !== null && rec.stop_loss !== undefined;
+  const expired = Boolean(rec.horizon_end && String(rec.horizon_end) <= todayIso());
 
   if (!rec.outcome && expired && hasTarget) {
     const from = rec.rec_date || rec.created_at;
     const historical = await fetchHighSince(rec.symbol, rec.exchange, from, rec.horizon_end);
     if (historical && historical > best) best = historical;
     if (best > 0) outcome = best >= Number(rec.target) ? 'Hit' : 'Miss';
+  } else if (!rec.outcome && hasTarget && best > 0 && best >= Number(rec.target)) {
+    outcome = 'Hit';
+  } else if (!rec.outcome && hasStop && price !== null && price !== undefined && Number(price) <= Number(rec.stop_loss)) {
+    outcome = 'Miss';
   }
   return { outcome, best: best > 0 ? Math.round(best * 100) / 100 : null };
+}
+
+/**
+ * Evaluates whether a recommendation should stay active or move to history.
+ * A recommendation stays active until one of three conditions is met:
+ * 1) Target achieved (high_price >= target or ltp >= target) -> Success / Hit
+ * 2) Stop loss hit (ltp <= stop_loss) -> Failure / Miss
+ * 3) Horizon date reached (horizon_end <= today) -> Success if target hit, else Failure (if target set)
+ */
+export function evaluateLifecycle({ ltp, highPrice, target, stopLoss, horizonEnd }) {
+  const today = todayIso();
+  const hasTarget = target !== null && target !== undefined && Number.isFinite(Number(target));
+  const hasStop = stopLoss !== null && stopLoss !== undefined && Number.isFinite(Number(stopLoss));
+  const t = hasTarget ? Number(target) : null;
+  const sl = hasStop ? Number(stopLoss) : null;
+  const cur = ltp !== null && ltp !== undefined && Number.isFinite(Number(ltp)) ? Number(ltp) : null;
+  const peak = highPrice !== null && highPrice !== undefined && Number.isFinite(Number(highPrice)) ? Number(highPrice) : null;
+
+  if (t !== null && ((cur !== null && cur >= t) || (peak !== null && peak >= t))) {
+    return { shouldArchive: true, exitReason: 'Target achieved', outcome: 'Hit', result: 'Success' };
+  }
+  if (sl !== null && cur !== null && cur <= sl) {
+    return { shouldArchive: true, exitReason: 'Stop loss hit', outcome: 'Miss', result: 'Failure' };
+  }
+  if (horizonEnd && String(horizonEnd).slice(0, 10) <= today) {
+    const hit = t !== null && peak !== null && peak >= t;
+    return {
+      shouldArchive: true,
+      exitReason: 'Horizon date reached',
+      outcome: t !== null ? (hit ? 'Hit' : 'Miss') : null,
+      result: t !== null ? (hit ? 'Success' : 'Failure') : null,
+    };
+  }
+  return { shouldArchive: false, exitReason: null, outcome: null, result: null };
 }

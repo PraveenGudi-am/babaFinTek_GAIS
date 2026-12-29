@@ -32,6 +32,7 @@ export type Recommendation = {
   target_date: string | null;
   outcome: 'Hit' | 'Miss' | null;
   outcome_date: string | null;
+  result: 'Success' | 'Failure' | null;
   exit_price: number | null;
   exit_reason: string | null;
   closed_at: string | null;
@@ -82,4 +83,5 @@ export type RecommendationInput = {
   rec_date: string;
   target_date: string;
   outcome: string;
+  result: string;
 };
