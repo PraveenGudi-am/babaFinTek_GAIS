@@ -80,10 +80,12 @@ Review [.env.example](.env.example) for supported preview settings and [wrangler
 
 Use callback paths /auth/google/callback, /auth/microsoft/callback and /auth/apple/callback on the configured host where applicable. Passkeys rely on the configured origin and relying-party ID; test on the deployment domain.
 
-The production entry point is worker/index.js; Vite's output (dist/) is served through Workers Static Assets. For a reviewed release, configure Cloudflare Workers Builds with:
+The production entry point is `worker/index.js`; Vite's output (`dist/`) is served through Workers Static Assets. The authoritative production Worker is `damp-snow-5357`, which serves `https://babafintek.com` and owns all three weekday market-refresh cron triggers. Connect only this Worker to the GAIS repository to avoid duplicate cron registrations and deployment conflicts. For a reviewed release, configure Cloudflare Workers Builds with:
 
 - Build: `npm run build`
 - Deploy: `npx wrangler deploy`
+- Production branch: `main`
+- Disable preview-branch deployment unless a separate preview-safe D1 database and Wrangler preview configuration are provisioned.
 
 Local deployment equivalent:
 
