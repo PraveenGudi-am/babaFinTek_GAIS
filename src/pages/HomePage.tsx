@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { ArrowRight, BookOpen } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { BrandLogo } from '../components/BrandLogo';
 import type { RoutePath } from '../components/Layout';
+import editorialDeskImg from '../assets/images/editorial_research_desk_1798327091601.jpg';
 
 type HomePageProps = {
   onNavigate: (path: RoutePath) => void;
@@ -68,22 +70,26 @@ export function HomePage({ onNavigate }: HomePageProps) {
               <div className="relative flex-1 min-h-[260px] lg:min-h-[380px] rounded-lg overflow-hidden border border-line bg-surface-alt">
                 {!imgFailed ? (
                   <img
-                    src="/src/assets/images/editorial_research_desk_1798327091601.jpg"
+                    src={editorialDeskImg}
                     alt="Sunlit equity research study desk with bound financial ledgers and broadsheet newspaper"
                     referrerPolicy="no-referrer"
                     onError={() => setImgFailed(true)}
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-surface-alt via-canvas to-accent-soft">
-                    <BookOpen className="w-10 h-10 text-accent mb-3" />
-                    <p className="font-display text-lg text-ink">BabaFintek Research</p>
-                    <p className="text-xs text-muted mt-1">Disciplined buy-range equity notes</p>
+                  <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-[#0C1C2B]">
+                    <BrandLogo
+                      variant="full-dark"
+                      alt="BabaFintek Research — Insight. Precision. Growth."
+                      className="w-full max-w-[320px] h-auto mb-5"
+                    />
+                    <p className="text-xs text-slate-300">Disciplined buy-range equity notes</p>
                   </div>
                 )}
               </div>
               <figcaption className="mt-2.5 text-xs text-muted">
-                Every active recommendation is archived automatically once price moves above its buy band.
+                Recommendations stay active until the target is achieved, stop loss is hit, or the
+                horizon date is reached.
               </figcaption>
             </figure>
           </div>
@@ -114,8 +120,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
               <span className="font-mono text-xs text-accent tabular-nums">03</span>
               <h2 className="font-display text-xl font-medium text-ink">Transparent history</h2>
               <p className="text-sm text-muted leading-relaxed">
-                Once a stock leaves its buy range it moves to history with the exit price, peak
-                high reached, and realised return.
+                When a target is achieved, stop loss is hit, or the horizon date passes, the idea
+                moves to history with its exit price and result.
               </p>
             </div>
           </div>
@@ -146,47 +152,58 @@ export function HomePage({ onNavigate }: HomePageProps) {
         </div>
       </section>
 
-      {/* Closing CTA */}
+      {/* Signature Closing Brand Banner */}
       <section className="max-w-7xl mx-auto px-5 md:px-8 pt-12 pb-6">
-        <div className="rounded-lg border border-line bg-surface p-8 md:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="max-w-xl">
-            <h2 className="font-display text-2xl font-medium text-ink">
-              {user ? 'Review the live watchlist' : 'Create a free account to see the ideas'}
-            </h2>
-            <p className="mt-2 text-sm text-muted leading-relaxed">
-              {user
-                ? 'Explore active recommendations, price-range meters, sector exposure, and detailed stock notes.'
-                : 'Recommendations and historical performance charts are visible to signed-in members only. Registration is free and takes a few seconds.'}
-            </p>
+        <div className="rounded-xl bg-[#0C1C2B] ring-1 ring-white/10 p-8 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-5 flex items-center justify-center lg:justify-start lg:border-r lg:border-white/10 lg:pr-10">
+            <BrandLogo
+              variant="full-dark"
+              alt="BabaFintek Research — Insight. Precision. Growth."
+              className="h-20 sm:h-24 md:h-[108px]"
+            />
           </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {user ? (
-              <button
-                type="button"
-                onClick={() => onNavigate('/recommendations')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>Open recommendations</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <>
+
+          <div className="lg:col-span-7 flex flex-col gap-6 text-center lg:text-left">
+            <div>
+              <h2 className="font-display text-2xl sm:text-3xl font-medium text-white tracking-tight">
+                {user ? 'Review the live watchlist' : 'Create a free account to see the ideas'}
+              </h2>
+              <p className="mt-2.5 text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl mx-auto lg:mx-0">
+                {user
+                  ? 'Explore active recommendations, price-range meters, sector exposure, and detailed stock notes.'
+                  : 'Recommendations and historical performance charts are visible to signed-in members only. Registration is free and takes a few seconds.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3">
+              {user ? (
                 <button
                   type="button"
-                  onClick={() => onNavigate('/signup')}
-                  className="px-5 py-2.5 text-sm font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => onNavigate('/recommendations')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-[#20C997] text-[#0C1C2B] hover:bg-[#38d9a9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Create free account
+                  <span>Open recommendations</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/login')}
-                  className="px-4 py-2.5 text-sm font-medium rounded-md border border-line text-ink hover:bg-surface-alt transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Sign in
-                </button>
-              </>
-            )}
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/signup')}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-[#20C997] text-[#0C1C2B] hover:bg-[#38d9a9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>Create free account</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/login')}
+                    className="px-4 py-2.5 text-sm font-medium rounded-md border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </section>

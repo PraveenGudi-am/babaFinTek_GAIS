@@ -3,6 +3,7 @@ import { Fingerprint, Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { PasskeyManagerModal } from './PasskeyManagerModal';
+import { BrandLogo } from './BrandLogo';
 
 export type RoutePath =
   | '/'
@@ -52,13 +53,18 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
       {/* Strict 3-zone top bar */}
       <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur-sm">
         <div className="max-w-7xl mx-auto px-5 md:px-8 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line display wordmark */}
+          {/* Zone 1: Brand logo */}
           <button
             type="button"
             onClick={() => handleLink('/')}
-            className="font-display text-xl font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 cursor-pointer hover:text-accent transition-colors"
+            aria-label="BabaFintek Research home"
+            className="flex items-center shrink-0 rounded-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            BabaFintek Research
+            <BrandLogo
+              variant="header"
+              alt="BabaFintek Research — Insight. Precision. Growth."
+              className="h-9 sm:h-10"
+            />
           </button>
 
           {/* Zone 2: Concise single-line navigation links */}
@@ -185,84 +191,96 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
       <main className="flex-1">{children}</main>
 
       <footer className="border-t border-line bg-surface mt-16">
-        <div className="max-w-7xl mx-auto px-5 md:px-8 py-10 flex flex-col gap-6">
-          <div className="max-w-3xl text-xs leading-relaxed text-muted">
-            <span className="font-semibold text-ink">Disclaimer:</span> BabaFintek Research is not a
-            SEBI-registered investment adviser or research analyst, and is not registered with the
-            SEC or BaFin. Content is for education and information only and is not investment advice
-            or a solicitation to buy or sell any security. Equity investing carries risk of loss,
-            including loss of principal. Verify every figure independently and consult a licensed
-            adviser for personal guidance.
-          </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-5 border-t border-line text-xs text-muted">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>© {new Date().getFullYear()} BabaFintek Research</span>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => handleLink('/')}
-                className="hover:text-ink transition-colors cursor-pointer"
-              >
-                Home
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => handleLink('/checklist')}
-                className="hover:text-ink transition-colors cursor-pointer"
-              >
-                Checklist
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => handleLink(user ? '/recommendations' : '/login')}
-                className="hover:text-ink transition-colors cursor-pointer"
-              >
-                {user ? 'Recommendations' : 'Sign in'}
-              </button>
-              {user && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => handleLink('/history')}
-                    className="hover:text-ink transition-colors cursor-pointer"
-                  >
-                    History
-                  </button>
-                  <span aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => setPasskeysOpen(true)}
-                    className="inline-flex items-center gap-1 hover:text-ink transition-colors cursor-pointer"
-                  >
-                    <Fingerprint className="w-3.5 h-3.5" />
-                    <span>Passkeys</span>
-                  </button>
-                </>
-              )}
-            </div>
-
+        <div className="max-w-7xl mx-auto px-5 md:px-8 py-12 flex flex-col gap-8">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-8">
             <button
               type="button"
-              onClick={toggleTheme}
-              className="inline-flex items-center gap-2 self-start sm:self-auto px-3 py-1.5 rounded-md border border-line text-ink hover:bg-surface-alt transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              onClick={() => handleLink('/')}
+              aria-label="BabaFintek Research home"
+              className="self-start shrink-0 rounded-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              {theme === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5" />
-                  <span>Light mode</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5" />
-                  <span>Dark mode</span>
-                </>
-              )}
+              <BrandLogo
+                variant="full"
+                alt="BabaFintek Research — Insight. Precision. Growth."
+                className="h-16 sm:h-[72px]"
+              />
             </button>
+
+            <div className="flex flex-col md:items-end gap-4">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
+                <button
+                  type="button"
+                  onClick={() => handleLink('/')}
+                  className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Home
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLink('/checklist')}
+                  className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Checklist
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLink(user ? '/recommendations' : '/login')}
+                  className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {user ? 'Recommendations' : 'Sign in'}
+                </button>
+                {user && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleLink('/history')}
+                      className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      History
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPasskeysOpen(true)}
+                      className="inline-flex items-center gap-1.5 hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Fingerprint className="w-3.5 h-3.5" />
+                      <span>Passkeys</span>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="inline-flex items-center gap-2 self-start md:self-auto px-3.5 py-1.5 text-xs font-medium rounded-md border border-line text-ink hover:bg-surface-alt transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              >
+                {theme === 'dark' ? (
+                  <>
+                    <Sun className="w-3.5 h-3.5" />
+                    <span>Light mode</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="w-3.5 h-3.5" />
+                    <span>Dark mode</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-6 border-t border-line flex flex-col lg:flex-row lg:items-end justify-between gap-4 text-xs leading-relaxed text-muted">
+            <p className="max-w-3xl">
+              <span className="font-semibold text-ink">Disclaimer:</span> BabaFintek Research is not
+              a SEBI-registered investment adviser or research analyst, and is not registered with the
+              SEC or BaFin. Content is for education and information only and is not investment
+              advice or a solicitation to buy or sell any security. Equity investing carries risk of
+              loss, including loss of principal. Verify every figure independently and consult a
+              licensed adviser for personal guidance.
+            </p>
+            <span className="shrink-0 whitespace-nowrap">© {new Date().getFullYear()} BabaFintek Research</span>
           </div>
         </div>
       </footer>

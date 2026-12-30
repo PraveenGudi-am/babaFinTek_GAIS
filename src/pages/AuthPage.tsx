@@ -5,6 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { ApiError, api } from '../lib/api';
 import { isWebAuthnSupported, runPasskeyLogin } from '../lib/webauthn';
 import { TurnstileWidget } from '../components/TurnstileWidget';
+import { BrandLogo } from '../components/BrandLogo';
 import type { RoutePath } from '../components/Layout';
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset' | 'magic';
@@ -324,6 +325,13 @@ export function AuthPage({
     return (
       <div className="max-w-md mx-auto px-5 py-16">
         <div className="rounded-lg border border-line bg-surface p-7 md:p-8 text-center">
+          <div className="mb-5 flex justify-center">
+            <BrandLogo
+              variant="full"
+              alt="BabaFintek Research — Insight. Precision. Growth."
+              className="h-16"
+            />
+          </div>
           <h1 className="font-display text-2xl font-medium text-ink">
             {magicStatus === 'verifying' ? 'Signing you in...' : 'Link expired or invalid'}
           </h1>
@@ -365,21 +373,66 @@ export function AuthPage({
         : 'Sign in with password, one-click email code, passkey, or any enabled provider.';
 
   return (
-    <div className="max-w-md mx-auto px-5 py-14">
-      <div className="rounded-lg border border-line bg-surface p-7 md:p-8">
-        {(isForgot || isReset) && (
-          <button
-            type="button"
-            onClick={() => onNavigate('/login')}
-            className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-ink transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to sign in</span>
-          </button>
-        )}
+    <div className="max-w-5xl mx-auto px-5 md:px-8 py-10 md:py-16">
+      <div className="grid grid-cols-1 lg:grid-cols-12 rounded-xl overflow-hidden border border-line bg-surface">
+        {/* Desktop brand showcase panel matching babafintek-full-dark (#0C1C2B) seamlessly */}
+        <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between p-10 bg-[#0C1C2B] text-white">
+          <div className="pt-4">
+            <BrandLogo
+              variant="full-dark"
+              alt="BabaFintek Research — Insight. Precision. Growth."
+              className="w-full max-w-[300px] h-auto"
+            />
+          </div>
 
-        <h1 className="font-display text-3xl font-medium tracking-tight text-ink">{heading}</h1>
-        <p className="mt-2 text-sm text-muted leading-relaxed">{subtitle}</p>
+          <div className="space-y-6 my-10">
+            <p className="font-display text-2xl font-medium leading-snug text-white">
+              Disciplined equity ideas built around clear risk boundaries.
+            </p>
+            <div className="divide-y divide-white/10 border-t border-b border-white/10 text-sm">
+              <div className="py-3.5 flex items-baseline gap-3">
+                <span className="font-mono text-xs text-[#20C997] tabular-nums">01</span>
+                <span className="text-slate-200">Defined buy range for every published idea</span>
+              </div>
+              <div className="py-3.5 flex items-baseline gap-3">
+                <span className="font-mono text-xs text-[#20C997] tabular-nums">02</span>
+                <span className="text-slate-200">Pre-committed target, stop loss, and horizon</span>
+              </div>
+              <div className="py-3.5 flex items-baseline gap-3">
+                <span className="font-mono text-xs text-[#20C997] tabular-nums">03</span>
+                <span className="text-slate-200">Transparent archive with success and failure tracking</span>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-400">
+            For education and research only. Not SEBI, SEC, or BaFin registered investment advice.
+          </p>
+        </aside>
+
+        {/* Right form panel */}
+        <div className="lg:col-span-7 p-7 sm:p-10 md:p-12">
+          <div className="lg:hidden mb-6 flex justify-center">
+            <BrandLogo
+              variant="full"
+              alt="BabaFintek Research — Insight. Precision. Growth."
+              className="h-16"
+            />
+          </div>
+
+          {(isForgot || isReset) && (
+            <button
+              type="button"
+              onClick={() => onNavigate('/login')}
+              className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to sign in</span>
+            </button>
+          )}
+
+          <h1 className="font-display text-3xl font-medium tracking-tight text-ink">{heading}</h1>
+          <p className="mt-2 text-sm text-muted leading-relaxed">{subtitle}</p>
 
         {error && (
           <div
@@ -810,6 +863,7 @@ export function AuthPage({
             </button>
           </p>
         )}
+        </div>
       </div>
     </div>
   );
