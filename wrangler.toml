@@ -1,4 +1,4 @@
-name = "babafintek-gais"
+name = "damp-snow-5357"
 main = "worker/index.js"
 compatibility_date = "2026-12-01"
 
@@ -31,7 +31,7 @@ database_id = "bb36019c-9c63-47f8-85ab-52352b04ae80"
 
 # ---------------------------------------------------------------------------
 # Secrets (never commit values; add via `wrangler secret put <NAME>` or
-# Cloudflare Dashboard -> Workers -> babafintek-gais -> Settings -> Variables)
+# Cloudflare Dashboard -> Workers -> damp-snow-5357 -> Settings -> Variables)
 # ---------------------------------------------------------------------------
 #
 # 1) Optional email delivery (open item — skip for now if only using password/OAuth/passkeys):
@@ -60,11 +60,12 @@ database_id = "bb36019c-9c63-47f8-85ab-52352b04ae80"
 #    Return URL: https://babafintek.com/auth/apple/callback
 
 [triggers]
-# Automatic post-market-close LTP refreshes (UTC, Mon-Fri):
+# Automatic post-market-close LTP refreshes (UTC, Mon-Fri).
+# Cloudflare treats numeric weekday 1 as Sunday; use named weekdays to avoid ambiguity:
 # - 10:15 UTC = 15:45 IST (NSE/BSE close 15:30 IST)
 # - 16:45 UTC = 17:45 CET / 18:45 CEST (XETRA close 17:30 local)
 # - 21:15 UTC = 16:15 EST / 17:15 EDT (NYSE/NASDAQ close 16:00 ET)
-crons = ["15 10 * * 1-5", "45 16 * * 1-5", "15 21 * * 1-5"]
+crons = ["15 10 * * MON-FRI", "45 16 * * MON-FRI", "15 21 * * MON-FRI"]
 
 [observability]
 enabled = true
