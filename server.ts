@@ -1599,9 +1599,21 @@ async function startServer() {
           const slotKey = slot.markets.join(',');
           if (lastRunBySlot.get(slotKey) === dateKey) continue;
           lastRunBySlot.set(slotKey, dateKey);
-          void refreshActiveRecommendations(slot.markets).then((summary) => {
-            console.log(`[auto-refresh] ${slot.label}:`, summary);
-          });
+          void refreshActiveRecommendations(slot.markets)
+            .then((summary) => {
+              const total = summary.updated + summary.archived + summary.classified + summary.failed;
+              if (total === 0) return;
+              const details = [
+                `updated=${summary.updated}`,
+                `archived=${summary.archived}`,
+                `classified=${summary.classified}`,
+                ...(summary.failed > 0 ? [`failed=${summary.failed}`] : []),
+              ].join(', ');
+              console.log(`[auto-refresh] ${slot.label}: ${details}`);
+            })
+            .catch((err) => {
+              console.error(`[auto-refresh] ${slot.label} error:`, err instanceof Error ? err.message : err);
+            });
         }
       }
     }, 30_000);
