@@ -305,9 +305,9 @@ async function handleAdminAction(id, request, env) {
 }
 
 const CRON_MARKET_MAP = {
-  '15 10 * * 1-5': ['IN'], // 15:45 IST (NSE/BSE close 15:30 IST)
-  '45 16 * * 1-5': ['DE'], // 17:45 CET / 18:45 CEST (XETRA close 17:30 local)
-  '15 21 * * 1-5': ['US'], // 16:15 EST / 17:15 EDT (NYSE/NASDAQ close 16:00 ET)
+  '15 10 * * MON-FRI': ['IN'], // 15:45 IST (NSE/BSE close 15:30 IST)
+  '45 16 * * MON-FRI': ['DE'], // 17:45 CET / 18:45 CEST (XETRA close 17:30 local)
+  '15 21 * * MON-FRI': ['US'], // 16:15 EST / 17:15 EDT (NYSE/NASDAQ close 16:00 ET)
 };
 
 function resolveRecMarket(rec) {
@@ -386,8 +386,14 @@ async function handleRefreshAll(env) {
 
 async function runScheduledRefresh(cron, env) {
   if (!env || !env.DB) return;
+  // Cloudflare accepts both named weekdays and its numeric equivalent (2-6).
+  const key = String(cron || '').trim().toUpperCase().replace(/\s+/g, ' ').replace(/ 2-6$/, ' MON-FRI');
+  const markets = CRON_MARKET_MAP[key];
+  if (!markets) {
+    console.warn(JSON.stringify({ event: 'unknown_market_close_cron', cron }));
+    return;
+  }
   await ensureSchema(env);
-  const markets = cron && CRON_MARKET_MAP[cron] ? CRON_MARKET_MAP[cron] : null;
   const summary = await refreshActiveRecommendations(env, markets);
   console.log(
     JSON.stringify({
