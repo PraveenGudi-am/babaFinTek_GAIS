@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Moon, Search, Sun } from 'lucide-react';
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
   Cell,
   Pie,
   PieChart,
   ResponsiveContainer,
   Tooltip,
+  XAxis,
+  YAxis,
 } from 'recharts';
 import { api } from '../lib/api';
 import { useTheme } from '../context/ThemeContext';
@@ -113,12 +118,95 @@ export function RecommendationsPage() {
       const key = r.sector || 'Other';
       map.set(key, (map.get(key) || 0) + 1);
     });
-    return Array.from(map.entries()).map(([name, value]) => ({ name, value }));
+    return Array.from(map.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
   }, [rows]);
 
   const isDark = theme === 'dark';
   const sectorPalette = isDark ? SECTOR_COLORS_DARK : SECTOR_COLORS_LIGHT;
   const gridColor = isDark ? '#262C36' : '#E4E2DC';
+  const textMuted = isDark ? '#9AA3B0' : '#5E6470';
+  const accentColor = isDark ? '#4D94E0' : '#144A86';
+
+  const tooltipStyle = {
+    backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+    borderColor: gridColor,
+    borderRadius: '6px',
+    fontSize: '12px',
+    color: isDark ? '#F0F2F5' : '#181A1F',
+  };
+  const tooltipTextStyle = { color: isDark ? '#F0F2F5' : '#181A1F' };
+
+  // Buy-range status chart matching table row highlight colors.
+  const rangeStatusData = useMemo(() => {
+    let inRange = 0;
+    let below = 0;
+    let above = 0;
+    let unknown = 0;
+    rows.forEach((r) => {
+      const st = getRangeStatus(r);
+      if (st === 'in-range') inRange += 1;
+      else if (st === 'below-range') below += 1;
+      else if (st === 'above-range') above += 1;
+      else unknown += 1;
+    });
+    return [
+      { name: 'In buy range', value: inRange, color: isDark ? '#22C55E' : '#16A34A' },
+      { name: 'Below buy range', value: below, color: isDark ? '#FB923C' : '#F97316' },
+      { name: 'Above buy range', value: above, color: isDark ? '#059669' : '#86EFAC' },
+      { name: 'Price pending', value: unknown, color: isDark ? '#64748B' : '#94A3B8' },
+    ].filter((d) => d.value > 0);
+  }, [rows, isDark]);
+
+  // Target upside distribution histogram.
+  const upsideBuckets = useMemo(() => {
+    const buckets = [
+      { range: '< 0%', count: 0, color: isDark ? '#F87171' : '#DC2626' },
+      { range: '0%–10%', count: 0, color: isDark ? '#FBBF24' : '#D97706' },
+      { range: '10%–20%', count: 0, color: isDark ? '#34D399' : '#86EFAC' },
+      { range: '20%–35%', count: 0, color: isDark ? '#22C55E' : '#16A34A' },
+      { range: '35%+', count: 0, color: isDark ? '#10B981' : '#166534' },
+    ];
+    let pricedCount = 0;
+    rows.forEach((r) => {
+      const up = pctFrom(r.target, r.ltp);
+      if (up === null) return;
+      pricedCount += 1;
+      if (up < 0) buckets[0].count += 1;
+      else if (up < 10) buckets[1].count += 1;
+      else if (up < 20) buckets[2].count += 1;
+      else if (up < 35) buckets[3].count += 1;
+      else buckets[4].count += 1;
+    });
+    return { buckets, pricedCount };
+  }, [rows, isDark]);
+
+  // Upcoming horizon expiries grouped by month.
+  const horizonBuckets = useMemo(() => {
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const map = new Map<string, { key: string; label: string; count: number }>();
+    rows.forEach((r) => {
+      const dateStr = (r.horizon_end || '').slice(0, 10);
+      const match = /^(\d{4})-(\d{2})/.exec(dateStr);
+      let key = 'undated';
+      let label = 'No date';
+      if (match) {
+        const year = Number(match[1]);
+        const monthIdx = Number(match[2]) - 1;
+        key = `${year}-${match[2]}`;
+        label = `${monthNames[monthIdx] ?? match[2]} '${String(year).slice(-2)}`;
+      }
+      const bucket = map.get(key) || { key, label, count: 0 };
+      bucket.count += 1;
+      map.set(key, bucket);
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.key === 'undated') return 1;
+      if (b.key === 'undated') return -1;
+      return a.key.localeCompare(b.key);
+    });
+  }, [rows]);
 
   return (
     <div className="max-w-7xl mx-auto px-5 md:px-8 py-10">
@@ -178,57 +266,190 @@ export function RecommendationsPage() {
         </div>
       </div>
 
-      {/* Analytics Row */}
+      {/* Analytics Grid */}
       {!loading && rows.length > 0 && (
-        <div className="mt-6 rounded-lg border border-line bg-surface p-5 flex flex-col">
-          <h2 className="text-sm font-semibold text-ink">Sector allocation</h2>
-          <p className="text-xs text-muted mt-0.5">Distribution of active ideas by industry</p>
-
-          <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 sm:gap-10 mt-4">
-            <div className="w-[160px] h-[160px] shrink-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={sectorData}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={46}
-                    outerRadius={72}
-                    paddingAngle={2}
-                    stroke="none"
-                    isAnimationActive={false}
-                  >
-                    {sectorData.map((_, i) => (
-                      <Cell key={i} fill={sectorPalette[i % sectorPalette.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                      borderColor: gridColor,
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      color: isDark ? '#F0F2F5' : '#181A1F',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-2.5">
-              {sectorData.map((s, i) => (
-                <div key={s.name} className="flex items-center justify-between text-sm">
-                  <div className="flex items-center gap-2 text-ink truncate">
-                    <span
-                      className="w-2.5 h-2.5 rounded-sm shrink-0"
-                      style={{ backgroundColor: sectorPalette[i % sectorPalette.length] }}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-6">
+          {/* 1. Buy-range status */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <h2 className="text-sm font-semibold text-ink">Buy-range status</h2>
+            <p className="text-xs text-muted mt-0.5">Active ideas relative to their buy range</p>
+            <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 mt-4 min-h-[190px]">
+              <div className="w-[152px] h-[152px] shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={rangeStatusData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={44}
+                      outerRadius={70}
+                      paddingAngle={2}
+                      stroke="none"
+                      isAnimationActive={false}
+                    >
+                      {rangeStatusData.map((d, i) => (
+                        <Cell key={i} fill={d.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      itemStyle={tooltipTextStyle}
+                      labelStyle={tooltipTextStyle}
                     />
-                    <span className="truncate">{s.name}</span>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="space-y-2.5 text-sm flex-1 w-full">
+                {rangeStatusData.map((d) => (
+                  <div
+                    key={d.name}
+                    className="flex items-center justify-between rounded-md border border-line bg-surface-alt/40 px-3.5 py-2"
+                  >
+                    <span className="inline-flex items-center gap-2 text-ink truncate">
+                      <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: d.color }} />
+                      <span className="truncate">{d.name}</span>
+                    </span>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-ink ml-2">
+                      {d.value}{' '}
+                      <span className="font-normal text-muted">
+                        ({Math.round((d.value / rows.length) * 100)}%)
+                      </span>
+                    </span>
                   </div>
-                  <span className="font-mono text-xs tabular-nums text-muted ml-2">
-                    {s.value} ({Math.round((s.value / rows.length) * 100)}%)
-                  </span>
-                </div>
-              ))}
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Sector allocation */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <h2 className="text-sm font-semibold text-ink">Sector allocation</h2>
+            <p className="text-xs text-muted mt-0.5">Distribution of active ideas by industry</p>
+            <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 mt-4 min-h-[190px]">
+              <div className="w-[152px] h-[152px] shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={sectorData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={44}
+                      outerRadius={70}
+                      paddingAngle={2}
+                      stroke="none"
+                      isAnimationActive={false}
+                    >
+                      {sectorData.map((_, i) => (
+                        <Cell key={i} fill={sectorPalette[i % sectorPalette.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      itemStyle={tooltipTextStyle}
+                      labelStyle={tooltipTextStyle}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="flex-1 w-full space-y-2 max-h-[180px] overflow-y-auto pr-1">
+                {sectorData.map((s, i) => (
+                  <div key={s.name} className="flex items-center justify-between text-sm">
+                    <div className="flex items-center gap-2 text-ink truncate">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: sectorPalette[i % sectorPalette.length] }}
+                      />
+                      <span className="truncate">{s.name}</span>
+                    </div>
+                    <span className="font-mono text-xs tabular-nums text-muted ml-2">
+                      {s.value} ({Math.round((s.value / rows.length) * 100)}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Target upside distribution */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <h2 className="text-sm font-semibold text-ink">Target upside distribution</h2>
+            <p className="text-xs text-muted mt-0.5">Active ideas bucketed by remaining upside from LTP</p>
+            {upsideBuckets.pricedCount === 0 ? (
+              <div className="flex-1 min-h-[190px] flex items-center justify-center text-xs text-muted">
+                No target upside data available yet.
+              </div>
+            ) : (
+              <div className="h-[190px] w-full mt-4">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={upsideBuckets.buckets} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                    <XAxis
+                      dataKey="range"
+                      tick={{ fontSize: 11, fill: textMuted }}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: textMuted }}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      itemStyle={tooltipTextStyle}
+                      labelStyle={tooltipTextStyle}
+                      formatter={(val: any) => [
+                        `${val} (${Math.round((Number(val) / upsideBuckets.pricedCount) * 100)}%)`,
+                        'Active ideas',
+                      ]}
+                    />
+                    <Bar dataKey="count" radius={[3, 3, 0, 0]} maxBarSize={42} isAnimationActive={false}>
+                      {upsideBuckets.buckets.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          {/* 4. Upcoming horizon expiries */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <h2 className="text-sm font-semibold text-ink">Upcoming horizon expiries</h2>
+            <p className="text-xs text-muted mt-0.5">Number of active ideas maturing by month</p>
+            <div className="h-[190px] w-full mt-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={horizonBuckets} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11, fill: textMuted }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: textMuted }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipTextStyle}
+                    labelStyle={tooltipTextStyle}
+                    formatter={(val: any) => [val, 'Expiring ideas']}
+                  />
+                  <Bar
+                    dataKey="count"
+                    fill={accentColor}
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={36}
+                    isAnimationActive={false}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
           </div>
         </div>

@@ -5,9 +5,10 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Line,
   Pie,
   PieChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -34,6 +35,7 @@ export function HistoryPage() {
   const [query, setQuery] = useState('');
   const [resultFilter, setResultFilter] = useState<'all' | 'Success' | 'Failure' | 'pending'>('all');
   const [reasonFilter, setReasonFilter] = useState('all');
+  const [periodGranularity, setPeriodGranularity] = useState<'month' | 'quarter'>('month');
   const [selected, setSelected] = useState<Recommendation | null>(null);
 
   useEffect(() => {
@@ -89,8 +91,21 @@ export function HistoryPage() {
   const gridColor = isDark ? '#262C36' : '#E4E2DC';
   const textMuted = isDark ? '#9AA3B0' : '#5E6470';
   const upColor = isDark ? '#4ADE80' : '#15803D';
+  const upSoftBar = isDark ? '#22C55E' : '#86EFAC';
   const downColor = isDark ? '#F87171' : '#B91C1C';
+  const downSoftBar = isDark ? '#FB923C' : '#FCA5A5';
+  const accentColor = isDark ? '#4D94E0' : '#144A86';
+  const warnColor = isDark ? '#FBBF24' : '#D97706';
   const pendingColor = isDark ? '#64748B' : '#94A3B8';
+
+  const tooltipStyle = {
+    backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+    borderColor: gridColor,
+    borderRadius: '6px',
+    fontSize: '12px',
+    color: isDark ? '#F0F2F5' : '#181A1F',
+  };
+  const tooltipTextStyle = { color: isDark ? '#F0F2F5' : '#181A1F' };
 
   const outcomeData = [
     { name: 'Success', value: stats.successes, color: upColor },
@@ -98,10 +113,94 @@ export function HistoryPage() {
     { name: 'Pending', value: stats.pending, color: pendingColor },
   ].filter((d) => d.value > 0);
 
-  const returnData = rows.map((r) => ({
-    symbol: r.symbol,
-    ret: Number((getRealisedReturn(r) ?? 0).toFixed(1)),
-  }));
+  const periodData = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; label: string; success: number; failure: number; pending: number }
+    >();
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    rows.forEach((r) => {
+      const dateStr = (r.closed_at || r.outcome_date || r.updated_at || '').slice(0, 10);
+      const match = /^(\d{4})-(\d{2})/.exec(dateStr);
+      let key = 'undated';
+      let label = 'Undated';
+      if (match) {
+        const year = Number(match[1]);
+        const monthIdx = Number(match[2]) - 1;
+        const shortYr = String(year).slice(-2);
+        if (periodGranularity === 'quarter') {
+          const q = Math.floor(monthIdx / 3) + 1;
+          key = `${year}-Q${q}`;
+          label = `Q${q} '${shortYr}`;
+        } else {
+          key = `${year}-${match[2]}`;
+          label = `${monthNames[monthIdx] ?? match[2]} '${shortYr}`;
+        }
+      }
+      const bucket = map.get(key) || { key, label, success: 0, failure: 0, pending: 0 };
+      const res = getRecResult(r);
+      if (res === 'Success') bucket.success += 1;
+      else if (res === 'Failure') bucket.failure += 1;
+      else bucket.pending += 1;
+      map.set(key, bucket);
+    });
+
+    return Array.from(map.values())
+      .sort((a, b) => {
+        if (a.key === 'undated') return 1;
+        if (b.key === 'undated') return -1;
+        return a.key.localeCompare(b.key);
+      })
+      .map((b) => {
+        const judged = b.success + b.failure;
+        return {
+          ...b,
+          successRate: judged > 0 ? Math.round((b.success / judged) * 100) : null,
+        };
+      });
+  }, [rows, periodGranularity]);
+
+  const reasonData = useMemo(() => {
+    const map = new Map<string, number>();
+    rows.forEach((r) => {
+      const key = (r.exit_reason || '').trim() || 'Unspecified';
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    return Array.from(map.entries())
+      .map(([name, count]) => {
+        const lower = name.toLowerCase();
+        let color = accentColor;
+        if (lower.includes('target')) color = upColor;
+        else if (lower.includes('stop')) color = downColor;
+        else if (lower.includes('horizon') || lower.includes('expir')) color = warnColor;
+        else if (lower === 'unspecified') color = pendingColor;
+        return { name, count, color };
+      })
+      .sort((a, b) => b.count - a.count);
+  }, [rows, accentColor, upColor, downColor, warnColor, pendingColor]);
+
+  const returnBuckets = useMemo(() => {
+    const buckets = [
+      { range: '< -10%', count: 0, color: downColor },
+      { range: '-10% to 0%', count: 0, color: downSoftBar },
+      { range: '0% to 10%', count: 0, color: upSoftBar },
+      { range: '10% to 25%', count: 0, color: isDark ? '#34D399' : '#16A34A' },
+      { range: '25%+', count: 0, color: isDark ? '#10B981' : '#166534' },
+    ];
+    let pricedCount = 0;
+    rows.forEach((r) => {
+      const ret = getRealisedReturn(r);
+      if (ret === null) return;
+      pricedCount += 1;
+      if (ret < -10) buckets[0].count += 1;
+      else if (ret < 0) buckets[1].count += 1;
+      else if (ret < 10) buckets[2].count += 1;
+      else if (ret < 25) buckets[3].count += 1;
+      else buckets[4].count += 1;
+    });
+    return { buckets, pricedCount };
+  }, [rows, downColor, downSoftBar, upSoftBar, isDark]);
 
   return (
     <div className="max-w-7xl mx-auto px-5 md:px-8 py-10">
@@ -164,14 +263,15 @@ export function HistoryPage() {
         </div>
       </div>
 
-      {/* Charts when archived rows exist */}
+      {/* Analytics when archived rows exist */}
       {!loading && rows.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-6">
-          <div className="lg:col-span-5 rounded-lg border border-line bg-surface p-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-6">
+          {/* 1. Result breakdown */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
             <h2 className="text-sm font-semibold text-ink">Result breakdown</h2>
             <p className="text-xs text-muted mt-0.5">Success vs. failure verdicts</p>
-            <div className="flex items-center gap-6 mt-4 min-h-[180px]">
-              <div className="w-[150px] h-[150px] shrink-0">
+            <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 mt-4 min-h-[190px]">
+              <div className="w-[152px] h-[152px] shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -179,7 +279,8 @@ export function HistoryPage() {
                       dataKey="value"
                       nameKey="name"
                       innerRadius={44}
-                      outerRadius={68}
+                      outerRadius={70}
+                      paddingAngle={2}
                       stroke="none"
                       isAnimationActive={false}
                     >
@@ -188,59 +289,198 @@ export function HistoryPage() {
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={{
-                        backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                        borderColor: gridColor,
-                        borderRadius: '6px',
-                        fontSize: '12px',
-                        color: isDark ? '#F0F2F5' : '#181A1F',
-                      }}
+                      contentStyle={tooltipStyle}
+                      itemStyle={tooltipTextStyle}
+                      labelStyle={tooltipTextStyle}
                     />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <div className="space-y-2 text-sm flex-1">
+              <div className="space-y-2.5 text-sm flex-1 w-full">
                 {outcomeData.map((d) => (
-                  <div key={d.name} className="flex items-center justify-between">
+                  <div
+                    key={d.name}
+                    className="flex items-center justify-between rounded-md border border-line bg-surface-alt/40 px-3.5 py-2.5"
+                  >
                     <span className="inline-flex items-center gap-2 text-ink">
-                      <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: d.color }} />
+                      <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: d.color }} />
                       {d.name}
                     </span>
-                    <span className="font-mono text-xs tabular-nums text-muted">{d.value}</span>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-ink">
+                      {d.value}{' '}
+                      <span className="font-normal text-muted">
+                        ({Math.round((d.value / rows.length) * 100)}%)
+                      </span>
+                    </span>
                   </div>
                 ))}
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-7 rounded-lg border border-line bg-surface p-5">
-            <h2 className="text-sm font-semibold text-ink">Realised return by stock</h2>
-            <p className="text-xs text-muted mt-0.5">Measured from entry price or buy-range midpoint</p>
-            <div className="h-[180px] w-full mt-4">
+          {/* 2. Closures & success rate over time */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">Closures &amp; success rate over time</h2>
+                <p className="text-xs text-muted mt-0.5">Outcome counts with rolling success rate line</p>
+              </div>
+              <div className="inline-flex items-center p-0.5 rounded-md bg-surface-alt border border-line shrink-0">
+                {(['month', 'quarter'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setPeriodGranularity(mode)}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                      periodGranularity === mode
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {mode === 'month' ? 'Monthly' : 'Quarterly'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="h-[190px] w-full mt-4">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={returnData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                <ComposedChart data={periodData} margin={{ top: 8, right: 4, left: -18, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                  <XAxis dataKey="symbol" tick={{ fontSize: 11, fill: textMuted }} tickLine={false} axisLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: textMuted }} tickLine={false} axisLine={false} tickFormatter={(v) => `${v}%`} />
-                  <ReferenceLine y={0} stroke={gridColor} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                      borderColor: gridColor,
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      color: isDark ? '#F0F2F5' : '#181A1F',
-                    }}
-                    formatter={(val: any) => [`${val}%`, 'Realised return']}
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: textMuted }} tickLine={false} axisLine={false} />
+                  <YAxis
+                    yAxisId="count"
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: textMuted }}
+                    tickLine={false}
+                    axisLine={false}
                   />
-                  <Bar dataKey="ret" radius={[3, 3, 0, 0]} maxBarSize={36} isAnimationActive={false}>
-                    {returnData.map((entry, idx) => (
-                      <Cell key={idx} fill={entry.ret >= 0 ? upColor : downColor} />
+                  <YAxis
+                    yAxisId="rate"
+                    orientation="right"
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11, fill: textMuted }}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(v) => `${v}%`}
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipTextStyle}
+                    labelStyle={tooltipTextStyle}
+                    formatter={(val: any, name: any) =>
+                      name === 'Success rate'
+                        ? [val === null || val === undefined ? '—' : `${val}%`, name]
+                        : [val, name]
+                    }
+                  />
+                  <Bar yAxisId="count" dataKey="success" name="Success" stackId="a" fill={upColor} maxBarSize={32} isAnimationActive={false} />
+                  <Bar yAxisId="count" dataKey="failure" name="Failure" stackId="a" fill={downColor} maxBarSize={32} isAnimationActive={false} />
+                  <Bar yAxisId="count" dataKey="pending" name="Pending" stackId="a" fill={pendingColor} radius={[3, 3, 0, 0]} maxBarSize={32} isAnimationActive={false} />
+                  <Line
+                    yAxisId="rate"
+                    type="monotone"
+                    dataKey="successRate"
+                    name="Success rate"
+                    stroke={accentColor}
+                    strokeWidth={2}
+                    dot={{ r: 3, fill: accentColor }}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* 3. Exit reason breakdown */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <h2 className="text-sm font-semibold text-ink">Exit reason breakdown</h2>
+            <p className="text-xs text-muted mt-0.5">Why archived ideas were closed</p>
+            <div className="h-[190px] w-full mt-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={reasonData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 20, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
+                  <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: textMuted }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="name"
+                    width={118}
+                    tick={{ fontSize: 11, fill: textMuted }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipTextStyle}
+                    labelStyle={tooltipTextStyle}
+                    formatter={(val: any) => [
+                      `${val} (${Math.round((Number(val) / rows.length) * 100)}%)`,
+                      'Ideas',
+                    ]}
+                  />
+                  <Bar dataKey="count" radius={[0, 3, 3, 0]} maxBarSize={24} isAnimationActive={false}>
+                    {reasonData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.color} />
                     ))}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
+          </div>
+
+          {/* 4. Return distribution histogram */}
+          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
+            <h2 className="text-sm font-semibold text-ink">Return distribution</h2>
+            <p className="text-xs text-muted mt-0.5">Closed ideas bucketed by realised return range</p>
+            {returnBuckets.pricedCount === 0 ? (
+              <div className="flex-1 min-h-[190px] flex items-center justify-center text-xs text-muted">
+                No realised return data yet.
+              </div>
+            ) : (
+              <div className="h-[190px] w-full mt-4">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={returnBuckets.buckets} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                    <XAxis
+                      dataKey="range"
+                      tick={{ fontSize: 11, fill: textMuted }}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: textMuted }}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      itemStyle={tooltipTextStyle}
+                      labelStyle={tooltipTextStyle}
+                      formatter={(val: any) => [
+                        `${val} (${Math.round((Number(val) / returnBuckets.pricedCount) * 100)}%)`,
+                        'Closed ideas',
+                      ]}
+                    />
+                    <Bar dataKey="count" radius={[3, 3, 0, 0]} maxBarSize={42} isAnimationActive={false}>
+                      {returnBuckets.buckets.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
         </div>
       )}
