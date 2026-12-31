@@ -330,7 +330,6 @@ export function HistoryPage() {
                   <th className="py-3 px-3 text-left whitespace-nowrap">Sector</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Buy range</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Entry</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap">High</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Exit</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Return</th>
                   <th className="py-3 px-3 text-left whitespace-nowrap">Result</th>
@@ -364,9 +363,6 @@ export function HistoryPage() {
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                         {formatNumber(rec.entry_price, rec.currency)}
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        {formatNumber(rec.high_price, rec.currency)}
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                         {formatNumber(rec.exit_price, rec.currency)}
