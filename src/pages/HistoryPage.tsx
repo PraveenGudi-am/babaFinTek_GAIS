@@ -301,8 +301,27 @@ export function HistoryPage() {
         </div>
       )}
 
+      {/* Row Highlight Legend */}
+      {!loading && rows.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted">
+          <span className="font-medium text-ink">Row highlight:</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-sm bg-green-200 border border-green-500/40 dark:bg-emerald-700/75 dark:border-emerald-400/50" />
+            Target achieved (Success)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-sm bg-red-100 border border-red-400/50 dark:bg-red-900/65 dark:border-red-400/50" />
+            Not achieved (Failure)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-sm bg-amber-100 border border-amber-400/50 dark:bg-amber-900/65 dark:border-amber-400/50" />
+            Pending
+          </span>
+        </div>
+      )}
+
       {/* Table or Empty State */}
-      <div className="mt-6 rounded-lg border border-line bg-surface overflow-hidden">
+      <div className="mt-3 rounded-lg border border-line bg-surface overflow-hidden">
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2].map((i) => (
@@ -343,10 +362,10 @@ export function HistoryPage() {
                   const res = getRecResult(rec);
                   const rowTone =
                     res === 'Success'
-                      ? 'bg-up-soft/55 hover:bg-up-soft/85 border-l-4 border-l-up'
+                      ? 'bg-green-200/80 hover:bg-green-200 dark:bg-emerald-800/50 dark:hover:bg-emerald-800/65 border-l-[3px] border-l-green-600 dark:border-l-emerald-400'
                       : res === 'Failure'
-                      ? 'bg-down-soft/55 hover:bg-down-soft/85 border-l-4 border-l-down'
-                      : 'hover:bg-canvas border-l-4 border-l-line';
+                      ? 'bg-red-100/85 hover:bg-red-100 dark:bg-red-950/45 dark:hover:bg-red-900/55 border-l-[3px] border-l-red-500 dark:border-l-red-400'
+                      : 'bg-amber-100/80 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border-l-[3px] border-l-amber-500 dark:border-l-amber-400';
                   return (
                     <tr
                       key={rec.id}
@@ -378,10 +397,10 @@ export function HistoryPage() {
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded font-semibold ${
                             res === 'Success'
-                              ? 'bg-up-soft text-up border border-up/25'
+                              ? 'bg-green-700 text-white dark:bg-emerald-500/25 dark:text-emerald-200'
                               : res === 'Failure'
-                              ? 'bg-down-soft text-down border border-down/25'
-                              : 'bg-surface-alt text-muted'
+                              ? 'bg-red-200/85 text-red-900 dark:bg-red-900/60 dark:text-red-200'
+                              : 'bg-amber-200/85 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200'
                           }`}
                         >
                           {res || 'Pending'}

@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Moon, Search, Sun } from 'lucide-react';
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
   Cell,
   Pie,
   PieChart,
   ResponsiveContainer,
   Tooltip,
-  XAxis,
-  YAxis,
 } from 'recharts';
 import { api } from '../lib/api';
 import { useTheme } from '../context/ThemeContext';
@@ -121,23 +116,9 @@ export function RecommendationsPage() {
     return Array.from(map.entries()).map(([name, value]) => ({ name, value }));
   }, [rows]);
 
-  // Upside vs downside comparison chart data.
-  const riskRewardData = useMemo(
-    () =>
-      rows.map((r) => ({
-        symbol: r.symbol,
-        upside: Number((pctFrom(r.target, r.ltp) ?? 0).toFixed(1)),
-        downside: Number(Math.abs(pctFrom(r.stop_loss, r.ltp) ?? 0).toFixed(1)),
-      })),
-    [rows]
-  );
-
   const isDark = theme === 'dark';
   const sectorPalette = isDark ? SECTOR_COLORS_DARK : SECTOR_COLORS_LIGHT;
   const gridColor = isDark ? '#262C36' : '#E4E2DC';
-  const textMuted = isDark ? '#9AA3B0' : '#5E6470';
-  const upColor = isDark ? '#4ADE80' : '#15803D';
-  const downColor = isDark ? '#F87171' : '#B91C1C';
 
   return (
     <div className="max-w-7xl mx-auto px-5 md:px-8 py-10">
@@ -199,96 +180,28 @@ export function RecommendationsPage() {
 
       {/* Analytics Row */}
       {!loading && rows.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-6">
-          <div className="lg:col-span-5 rounded-lg border border-line bg-surface p-5 flex flex-col">
-            <h2 className="text-sm font-semibold text-ink">Sector allocation</h2>
-            <p className="text-xs text-muted mt-0.5">Distribution of active ideas by industry</p>
+        <div className="mt-6 rounded-lg border border-line bg-surface p-5 flex flex-col">
+          <h2 className="text-sm font-semibold text-ink">Sector allocation</h2>
+          <p className="text-xs text-muted mt-0.5">Distribution of active ideas by industry</p>
 
-            <div className="flex-1 flex flex-col sm:flex-row items-center gap-4 mt-4 min-h-[190px]">
-              <div className="w-[160px] h-[160px] shrink-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={sectorData}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={46}
-                      outerRadius={72}
-                      paddingAngle={2}
-                      stroke="none"
-                      isAnimationActive={false}
-                    >
-                      {sectorData.map((_, i) => (
-                        <Cell key={i} fill={sectorPalette[i % sectorPalette.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                        borderColor: gridColor,
-                        borderRadius: '6px',
-                        fontSize: '12px',
-                        color: isDark ? '#F0F2F5' : '#181A1F',
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="flex-1 w-full space-y-2">
-                {sectorData.map((s, i) => (
-                  <div key={s.name} className="flex items-center justify-between text-sm">
-                    <div className="flex items-center gap-2 text-ink truncate">
-                      <span
-                        className="w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{ backgroundColor: sectorPalette[i % sectorPalette.length] }}
-                      />
-                      <span className="truncate">{s.name}</span>
-                    </div>
-                    <span className="font-mono text-xs tabular-nums text-muted ml-2">
-                      {s.value} ({Math.round((s.value / rows.length) * 100)}%)
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-7 rounded-lg border border-line bg-surface p-5 flex flex-col">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">Upside vs. stop-loss risk</h2>
-                <p className="text-xs text-muted mt-0.5">
-                  Percentage distance from current LTP to target and stop loss
-                </p>
-              </div>
-              <div className="flex items-center gap-4 text-xs text-muted">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-up" />
-                  Upside %
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-down" />
-                  Downside %
-                </span>
-              </div>
-            </div>
-
-            <div className="h-[190px] w-full mt-4">
+          <div className="flex-1 flex flex-col sm:flex-row items-center gap-6 sm:gap-10 mt-4">
+            <div className="w-[160px] h-[160px] shrink-0">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={riskRewardData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                  <XAxis
-                    dataKey="symbol"
-                    tick={{ fontSize: 11, fill: textMuted }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: textMuted }}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(v) => `${v}%`}
-                  />
+                <PieChart>
+                  <Pie
+                    data={sectorData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={46}
+                    outerRadius={72}
+                    paddingAngle={2}
+                    stroke="none"
+                    isAnimationActive={false}
+                  >
+                    {sectorData.map((_, i) => (
+                      <Cell key={i} fill={sectorPalette[i % sectorPalette.length]} />
+                    ))}
+                  </Pie>
                   <Tooltip
                     contentStyle={{
                       backgroundColor: isDark ? '#161B22' : '#FFFFFF',
@@ -297,15 +210,25 @@ export function RecommendationsPage() {
                       fontSize: '12px',
                       color: isDark ? '#F0F2F5' : '#181A1F',
                     }}
-                    formatter={(val: any, name: any) => [
-                      `${val}%`,
-                      name === 'upside' ? 'Target upside' : 'Stop-loss risk',
-                    ]}
                   />
-                  <Bar dataKey="upside" fill={upColor} radius={[3, 3, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-                  <Bar dataKey="downside" fill={downColor} radius={[3, 3, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-                </BarChart>
+                </PieChart>
               </ResponsiveContainer>
+            </div>
+            <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-2.5">
+              {sectorData.map((s, i) => (
+                <div key={s.name} className="flex items-center justify-between text-sm">
+                  <div className="flex items-center gap-2 text-ink truncate">
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      style={{ backgroundColor: sectorPalette[i % sectorPalette.length] }}
+                    />
+                    <span className="truncate">{s.name}</span>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-muted ml-2">
+                    {s.value} ({Math.round((s.value / rows.length) * 100)}%)
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -395,19 +318,19 @@ export function RecommendationsPage() {
         </div>
       </div>
 
-      {/* LTP Color Legend */}
+      {/* Row Highlight Legend */}
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted">
-        <span className="font-medium text-ink">LTP indicator:</span>
+        <span className="font-medium text-ink">Row highlight:</span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-up" />
+          <span className="w-3 h-3 rounded-sm bg-green-200 border border-green-500/40 dark:bg-emerald-700/75 dark:border-emerald-400/50" />
           In buy range
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-warn" />
+          <span className="w-3 h-3 rounded-sm bg-orange-100 border border-orange-400/50 dark:bg-orange-900/65 dark:border-orange-400/50" />
           Below buy range
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-accent" />
+          <span className="w-3 h-3 rounded-sm bg-green-50 border border-green-300/70 dark:bg-emerald-950/70 dark:border-emerald-600/60" />
           Above buy range
         </span>
       </div>
@@ -457,14 +380,14 @@ export function RecommendationsPage() {
                     <tr
                       key={rec.id}
                       onClick={() => setSelected(rec)}
-                      className={`hover:bg-canvas transition-colors cursor-pointer border-l-2 ${
+                      className={`transition-colors cursor-pointer border-l-[3px] ${
                         status === 'in-range'
-                          ? 'border-l-up'
-                          : status === 'above-range'
-                          ? 'border-l-accent'
+                          ? 'bg-green-200/80 hover:bg-green-200 dark:bg-emerald-800/50 dark:hover:bg-emerald-800/65 border-l-green-600 dark:border-l-emerald-400'
                           : status === 'below-range'
-                          ? 'border-l-warn'
-                          : 'border-l-transparent'
+                          ? 'bg-orange-100/85 hover:bg-orange-100 dark:bg-orange-950/45 dark:hover:bg-orange-900/55 border-l-orange-500 dark:border-l-orange-400'
+                          : status === 'above-range'
+                          ? 'bg-green-50/95 hover:bg-green-100/75 dark:bg-emerald-950/35 dark:hover:bg-emerald-900/40 border-l-green-300 dark:border-l-emerald-600'
+                          : 'hover:bg-canvas border-l-transparent'
                       }`}
                     >
                       <td className="py-3.5 px-4 align-middle min-w-[175px]">
@@ -484,11 +407,11 @@ export function RecommendationsPage() {
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded font-mono text-xs font-semibold tabular-nums ${
                             status === 'in-range'
-                              ? 'bg-up-soft text-up'
+                              ? 'bg-green-700 text-white dark:bg-emerald-500/25 dark:text-emerald-200'
                               : status === 'above-range'
-                              ? 'bg-accent-soft text-accent'
+                              ? 'bg-green-100 text-green-800 dark:bg-emerald-900/55 dark:text-emerald-300'
                               : status === 'below-range'
-                              ? 'bg-warn-soft text-warn'
+                              ? 'bg-orange-200/80 text-orange-900 dark:bg-orange-900/60 dark:text-orange-200'
                               : 'text-muted'
                           }`}
                         >
@@ -526,11 +449,11 @@ export function RecommendationsPage() {
                         <span
                           className={
                             status === 'in-range'
-                              ? 'text-up font-medium'
+                              ? 'text-green-900 dark:text-emerald-200 font-semibold'
                               : status === 'above-range'
-                              ? 'text-accent font-medium'
+                              ? 'text-green-700 dark:text-emerald-300 font-medium'
                               : status === 'below-range'
-                              ? 'text-warn font-medium'
+                              ? 'text-orange-900 dark:text-orange-200 font-medium'
                               : 'text-muted'
                           }
                         >
