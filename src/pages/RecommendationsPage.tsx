@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Moon, Search, Sun } from 'lucide-react';
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
   Cell,
   Pie,
   PieChart,
   ResponsiveContainer,
   Tooltip,
-  XAxis,
-  YAxis,
 } from 'recharts';
 import { api } from '../lib/api';
 import { useTheme } from '../context/ThemeContext';
@@ -126,8 +121,6 @@ export function RecommendationsPage() {
   const isDark = theme === 'dark';
   const sectorPalette = isDark ? SECTOR_COLORS_DARK : SECTOR_COLORS_LIGHT;
   const gridColor = isDark ? '#262C36' : '#E4E2DC';
-  const textMuted = isDark ? '#9AA3B0' : '#5E6470';
-  const accentColor = isDark ? '#4D94E0' : '#144A86';
 
   const tooltipStyle = {
     backgroundColor: isDark ? '#161B22' : '#FFFFFF',
@@ -158,55 +151,6 @@ export function RecommendationsPage() {
       { name: 'Price pending', value: unknown, color: isDark ? '#64748B' : '#94A3B8' },
     ].filter((d) => d.value > 0);
   }, [rows, isDark]);
-
-  // Target upside distribution histogram.
-  const upsideBuckets = useMemo(() => {
-    const buckets = [
-      { range: '< 0%', count: 0, color: isDark ? '#F87171' : '#DC2626' },
-      { range: '0%–10%', count: 0, color: isDark ? '#FBBF24' : '#D97706' },
-      { range: '10%–20%', count: 0, color: isDark ? '#34D399' : '#86EFAC' },
-      { range: '20%–35%', count: 0, color: isDark ? '#22C55E' : '#16A34A' },
-      { range: '35%+', count: 0, color: isDark ? '#10B981' : '#166534' },
-    ];
-    let pricedCount = 0;
-    rows.forEach((r) => {
-      const up = pctFrom(r.target, r.ltp);
-      if (up === null) return;
-      pricedCount += 1;
-      if (up < 0) buckets[0].count += 1;
-      else if (up < 10) buckets[1].count += 1;
-      else if (up < 20) buckets[2].count += 1;
-      else if (up < 35) buckets[3].count += 1;
-      else buckets[4].count += 1;
-    });
-    return { buckets, pricedCount };
-  }, [rows, isDark]);
-
-  // Upcoming horizon expiries grouped by month.
-  const horizonBuckets = useMemo(() => {
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const map = new Map<string, { key: string; label: string; count: number }>();
-    rows.forEach((r) => {
-      const dateStr = (r.horizon_end || '').slice(0, 10);
-      const match = /^(\d{4})-(\d{2})/.exec(dateStr);
-      let key = 'undated';
-      let label = 'No date';
-      if (match) {
-        const year = Number(match[1]);
-        const monthIdx = Number(match[2]) - 1;
-        key = `${year}-${match[2]}`;
-        label = `${monthNames[monthIdx] ?? match[2]} '${String(year).slice(-2)}`;
-      }
-      const bucket = map.get(key) || { key, label, count: 0 };
-      bucket.count += 1;
-      map.set(key, bucket);
-    });
-    return Array.from(map.values()).sort((a, b) => {
-      if (a.key === 'undated') return 1;
-      if (b.key === 'undated') return -1;
-      return a.key.localeCompare(b.key);
-    });
-  }, [rows]);
 
   return (
     <div className="max-w-7xl mx-auto px-5 md:px-8 py-10">
@@ -367,89 +311,6 @@ export function RecommendationsPage() {
                   </div>
                 ))}
               </div>
-            </div>
-          </div>
-
-          {/* 3. Target upside distribution */}
-          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
-            <h2 className="text-sm font-semibold text-ink">Target upside distribution</h2>
-            <p className="text-xs text-muted mt-0.5">Active ideas bucketed by remaining upside from LTP</p>
-            {upsideBuckets.pricedCount === 0 ? (
-              <div className="flex-1 min-h-[190px] flex items-center justify-center text-xs text-muted">
-                No target upside data available yet.
-              </div>
-            ) : (
-              <div className="h-[190px] w-full mt-4">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={upsideBuckets.buckets} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                    <XAxis
-                      dataKey="range"
-                      tick={{ fontSize: 11, fill: textMuted }}
-                      tickLine={false}
-                      axisLine={false}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fontSize: 11, fill: textMuted }}
-                      tickLine={false}
-                      axisLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={tooltipStyle}
-                      itemStyle={tooltipTextStyle}
-                      labelStyle={tooltipTextStyle}
-                      formatter={(val: any) => [
-                        `${val} (${Math.round((Number(val) / upsideBuckets.pricedCount) * 100)}%)`,
-                        'Active ideas',
-                      ]}
-                    />
-                    <Bar dataKey="count" radius={[3, 3, 0, 0]} maxBarSize={42} isAnimationActive={false}>
-                      {upsideBuckets.buckets.map((entry, idx) => (
-                        <Cell key={idx} fill={entry.color} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
-
-          {/* 4. Upcoming horizon expiries */}
-          <div className="rounded-lg border border-line bg-surface p-5 flex flex-col">
-            <h2 className="text-sm font-semibold text-ink">Upcoming horizon expiries</h2>
-            <p className="text-xs text-muted mt-0.5">Number of active ideas maturing by month</p>
-            <div className="h-[190px] w-full mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={horizonBuckets} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: textMuted }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    allowDecimals={false}
-                    tick={{ fontSize: 11, fill: textMuted }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={tooltipStyle}
-                    itemStyle={tooltipTextStyle}
-                    labelStyle={tooltipTextStyle}
-                    formatter={(val: any) => [val, 'Expiring ideas']}
-                  />
-                  <Bar
-                    dataKey="count"
-                    fill={accentColor}
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={36}
-                    isAnimationActive={false}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
             </div>
           </div>
         </div>
