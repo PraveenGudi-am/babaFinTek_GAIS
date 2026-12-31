@@ -49,6 +49,18 @@ import {
   monthsFromHorizon,
 } from './market.js';
 
+function parseIsoDateOnly(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { value: null, valid: true };
+  const datePart = s.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return { value: null, valid: false };
+  const d = new Date(`${datePart}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== datePart) {
+    return { value: null, valid: false };
+  }
+  return { value: datePart, valid: true };
+}
+
 async function handleAdminSave(request, env) {
   const body = await readBody(request);
   const id = String(body.id || '').trim();
@@ -73,7 +85,33 @@ async function handleAdminSave(request, env) {
   const thesis = String(body.thesis || '').trim();
   const recDate = String(body.rec_date || '').trim() || todayIso();
   let horizonEnd = String(body.horizon_end || '').trim() || null;
-  let targetDate = String(body.target_date || '').trim() || null;
+  const hasTargetDate = Object.prototype.hasOwnProperty.call(body, 'target_date');
+  const parsedTargetDate = parseIsoDateOnly(body.target_date);
+  if (hasTargetDate && !parsedTargetDate.valid) {
+    return json({ error: 'Enter a valid Target achieved date (YYYY-MM-DD).' }, 400);
+  }
+  let targetDate = parsedTargetDate.value;
+
+  const hasClosedAt = Object.prototype.hasOwnProperty.call(body, 'closed_at');
+  const parsedClosedAt = parseIsoDateOnly(body.closed_at);
+  if (hasClosedAt && !parsedClosedAt.valid) {
+    return json({ error: 'Enter a valid Closed on date (YYYY-MM-DD).' }, 400);
+  }
+
+  const hasExitPrice = Object.prototype.hasOwnProperty.call(body, 'exit_price');
+  let exitPriceInput = null;
+  if (hasExitPrice) {
+    const rawExit = String(body.exit_price ?? '').trim();
+    if (rawExit !== '') {
+      exitPriceInput = num(rawExit);
+      if (exitPriceInput === null || exitPriceInput <= 0) {
+        return json({ error: 'Exit price must be a positive number.' }, 400);
+      }
+    }
+  }
+  const hasExitReason = Object.prototype.hasOwnProperty.call(body, 'exit_reason');
+  const exitReasonInput = hasExitReason ? (String(body.exit_reason || '').trim() || null) : null;
+
   let outcome = String(body.outcome || '').trim() || null;
   let result = String(body.result || '').trim() || null;
 
@@ -116,8 +154,11 @@ async function handleAdminSave(request, env) {
   const finalOutcome = outcome || (lifecycle.shouldArchive ? lifecycle.outcome : null);
   const finalResult = result || (lifecycle.shouldArchive ? lifecycle.result : null) || (finalOutcome === 'Hit' ? 'Success' : finalOutcome === 'Miss' ? 'Failure' : null);
 
-  if (!targetDate && target !== null && highPrice !== null && highPrice >= target) {
-    targetDate = todayIso();
+  if (!hasTargetDate) {
+    targetDate = existing?.target_date || null;
+    if (!targetDate && target !== null && highPrice !== null && highPrice >= target) {
+      targetDate = todayIso();
+    }
   }
 
   let outcomeDate = existing?.outcome_date || null;
@@ -131,29 +172,45 @@ async function handleAdminSave(request, env) {
 
   if (existing) {
     if (lifecycle.shouldArchive && existing.status === 'active') {
+      const nextExitPrice = hasExitPrice && exitPriceInput !== null ? exitPriceInput : ltp;
+      const nextExitReason = hasExitReason && exitReasonInput ? exitReasonInput : lifecycle.exitReason;
+      const nextClosedAt = parsedClosedAt.value ? `${parsedClosedAt.value}T00:00:00.000Z` : now;
       await env.DB.prepare(
         'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, result=?, status=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
       )
         .bind(
           symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
           entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
-          outcomeDate, finalResult, 'history', ltp, lifecycle.exitReason, now, now, existing.id
+          outcomeDate, finalResult, 'history', nextExitPrice, nextExitReason, nextClosedAt, now, existing.id
         )
         .run();
       const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(existing.id).first();
       return json({
         recommendation: serializeRecommendation(updated),
-        message: `${symbol} saved and moved to history (${lifecycle.exitReason}).`,
+        message: `${symbol} saved and moved to history (${nextExitReason}).`,
       });
     }
 
+    const nextExitPrice =
+      existing.status === 'history' && hasExitPrice ? exitPriceInput : existing.exit_price ?? null;
+    const nextExitReason =
+      existing.status === 'history' && hasExitReason ? exitReasonInput : existing.exit_reason ?? null;
+    let nextClosedAt = existing.closed_at || null;
+    if (existing.status === 'history' && parsedClosedAt.value) {
+      const existingDatePart = String(existing.closed_at || '').slice(0, 10);
+      nextClosedAt =
+        existingDatePart === parsedClosedAt.value
+          ? existing.closed_at
+          : `${parsedClosedAt.value}T00:00:00.000Z`;
+    }
+
     await env.DB.prepare(
-      'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, result=?, updated_at=? WHERE id=?'
+      'UPDATE recommendations SET symbol=?, name=?, sector=?, exchange=?, market=?, currency=?, buy_low=?, buy_high=?, target=?, stop_loss=?, ltp=?, entry_price=?, high_price=?, horizon=?, horizon_end=?, risk=?, thesis=?, rec_date=?, target_date=?, outcome=?, outcome_date=?, result=?, exit_price=?, exit_reason=?, closed_at=?, updated_at=? WHERE id=?'
     )
       .bind(
         symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
         entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
-        outcomeDate, finalResult, now, existing.id
+        outcomeDate, finalResult, nextExitPrice, nextExitReason, nextClosedAt, now, existing.id
       )
       .run();
     const updated = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(existing.id).first();
@@ -162,20 +219,23 @@ async function handleAdminSave(request, env) {
 
   const recId = newId();
   if (lifecycle.shouldArchive) {
+    const nextExitPrice = hasExitPrice && exitPriceInput !== null ? exitPriceInput : ltp;
+    const nextExitReason = hasExitReason && exitReasonInput ? exitReasonInput : lifecycle.exitReason;
+    const nextClosedAt = parsedClosedAt.value ? `${parsedClosedAt.value}T00:00:00.000Z` : now;
     await env.DB.prepare(
       'INSERT INTO recommendations (id, symbol, name, sector, exchange, market, currency, buy_low, buy_high, target, stop_loss, ltp, entry_price, high_price, horizon, horizon_end, risk, thesis, rec_date, target_date, outcome, outcome_date, result, status, exit_price, exit_reason, closed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
     )
       .bind(
         recId, symbol, name, sector, exchange, market, currency, buyLow, buyHigh, target, stopLoss, ltp,
         entryPrice, highPrice, horizon, horizonEnd, risk, thesis, recDate, targetDate, finalOutcome,
-        outcomeDate, finalResult, 'history', ltp, lifecycle.exitReason, now, now, now
+        outcomeDate, finalResult, 'history', nextExitPrice, nextExitReason, nextClosedAt, now, now
       )
       .run();
     const created = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(recId).first();
     return json(
       {
         recommendation: serializeRecommendation(created),
-        message: `${symbol} added directly to history (${lifecycle.exitReason}).`,
+        message: `${symbol} added directly to history (${nextExitReason}).`,
       },
       201
     );
@@ -196,7 +256,7 @@ async function handleAdminSave(request, env) {
 
 async function handleAdminAction(id, request, env) {
   const rec = await env.DB.prepare('SELECT * FROM recommendations WHERE id = ?').bind(id).first();
-  if (!rec) return json({ error: 'Recommendation not found.' }, 404);
+  if (!rec) return json({ error: 'Idea not found.' }, 404);
 
   const body = await readBody(request);
   const act = String(body.act || '').trim();
@@ -493,7 +553,7 @@ export default {
 
       // Member endpoints
       if (path === '/api/recommendations' && method === 'GET') {
-        if (!user) return json({ error: 'Sign in to view recommendations.' }, 401);
+        if (!user) return json({ error: 'Sign in to view ideas.' }, 401);
         const rows = await env.DB.prepare(
           "SELECT * FROM recommendations WHERE status = 'active' ORDER BY updated_at DESC"
         ).all();

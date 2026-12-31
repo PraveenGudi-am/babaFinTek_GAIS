@@ -71,7 +71,7 @@ function AppRouter() {
     content = user ? (
       <RecommendationsPage />
     ) : (
-      <AuthPage mode="login" initialError="Sign in to view active recommendations." onNavigate={navigate} />
+      <AuthPage mode="login" initialError="Sign in to view active ideas." onNavigate={navigate} />
     );
   } else if (path === '/history') {
     content = user ? (

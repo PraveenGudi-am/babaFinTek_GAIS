@@ -55,7 +55,7 @@ export function RecommendationsPage() {
         if (active) setRows(res.rows || []);
       })
       .catch((err) => {
-        if (active) setError(err?.message || 'Unable to load recommendations.');
+        if (active) setError(err?.message || 'Unable to load ideas.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -145,7 +145,7 @@ export function RecommendationsPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-line">
         <div>
           <h1 className="font-display text-3xl md:text-4xl font-medium tracking-tight text-ink">
-            Active recommendations
+            Active ideas
           </h1>
           <p className="mt-2 text-sm text-muted max-w-2xl">
             Click any stock row to open the full thesis, price-range breakdown, and daily chart.
@@ -358,7 +358,7 @@ export function RecommendationsPage() {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortKey)}
-            aria-label="Sort recommendations"
+            aria-label="Sort ideas"
             className="px-3 py-2 text-sm rounded-md border border-line bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"
           >
             <option value="updated">Sort: Recently updated</option>
@@ -423,7 +423,7 @@ export function RecommendationsPage() {
         ) : filtered.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <p className="font-display text-xl text-ink">
-              {rows.length === 0 ? 'No active recommendations yet' : 'No matching recommendations'}
+              {rows.length === 0 ? 'No active ideas yet' : 'No matching ideas'}
             </p>
             <p className="mt-1.5 text-sm text-muted">
               {rows.length === 0

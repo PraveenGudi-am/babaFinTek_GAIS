@@ -311,7 +311,7 @@ export function HistoryPage() {
           </div>
         ) : rows.length === 0 ? (
           <div className="px-6 py-16 text-center">
-            <h2 className="font-display text-2xl text-ink">No archived recommendations yet</h2>
+            <h2 className="font-display text-2xl text-ink">No archived ideas yet</h2>
             <p className="mt-2 text-sm text-muted max-w-md mx-auto leading-relaxed">
               Once an active stock achieves its target, hits its stop loss, reaches its horizon date,
               or is archived by an admin, it appears here with realised return and Success/Failure analytics.

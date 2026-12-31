@@ -365,7 +365,7 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
           <div>
             <h3 className="text-sm font-semibold text-ink mb-2">Research thesis</h3>
             <p className="text-sm text-muted leading-relaxed">
-              {rec.thesis || 'No written thesis has been added for this recommendation yet.'}
+              {rec.thesis || 'No written thesis has been added for this idea yet.'}
             </p>
           </div>
 
@@ -380,7 +380,7 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
                 { label: 'Target price', value: formatPrice(rec.target, rec.currency), mono: true },
                 { label: 'Stop loss', value: formatPrice(rec.stop_loss, rec.currency), mono: true },
                 { label: 'Horizon', value: rec.horizon || '—', mono: false },
-                { label: 'Recommendation date', value: formatDate(rec.rec_date), mono: true },
+                { label: 'Idea date', value: formatDate(rec.rec_date), mono: true },
                 { label: 'Horizon end', value: formatDate(rec.horizon_end), mono: true },
                 { label: 'Target hit date', value: formatDate(rec.target_date), mono: true },
                 { label: 'Result', value: result || 'Pending', mono: false },

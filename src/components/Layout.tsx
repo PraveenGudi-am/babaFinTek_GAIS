@@ -31,7 +31,7 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
 
   const navLinks: { label: string; path: RoutePath; show: boolean }[] = [
     { label: 'Home', path: '/', show: true },
-    { label: 'Recommendations', path: '/recommendations', show: Boolean(user) },
+    { label: 'Ideas', path: '/recommendations', show: Boolean(user) },
     { label: 'History', path: '/history', show: Boolean(user) },
     { label: 'Checklist', path: '/checklist', show: true },
     { label: 'Admin', path: '/admin', show: Boolean(user?.is_admin) },
@@ -227,7 +227,7 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
                   onClick={() => handleLink(user ? '/recommendations' : '/login')}
                   className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  {user ? 'Recommendations' : 'Sign in'}
+                  {user ? 'Ideas' : 'Sign in'}
                 </button>
                 {user && (
                   <>

@@ -84,4 +84,7 @@ export type RecommendationInput = {
   target_date: string;
   outcome: string;
   result: string;
+  exit_price?: string;
+  exit_reason?: string;
+  closed_at?: string;
 };

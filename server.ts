@@ -1202,7 +1202,7 @@ async function startServer() {
 
   app.get('/api/recommendations', async (req, res) => {
     if (!getSessionUser(req)) {
-      res.status(401).json({ error: 'Sign in to view recommendations.' });
+      res.status(401).json({ error: 'Sign in to view ideas.' });
       return;
     }
     const baseRows = recommendations
@@ -1308,6 +1308,47 @@ async function startServer() {
       if (m) horizonEnd = addMonths(recDate, m);
     }
 
+    const parseIsoDateOnly = (raw: unknown): { value: string | null; valid: boolean } => {
+      const s = String(raw ?? '').trim();
+      if (!s) return { value: null, valid: true };
+      const datePart = s.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return { value: null, valid: false };
+      const d = new Date(`${datePart}T00:00:00Z`);
+      if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== datePart) {
+        return { value: null, valid: false };
+      }
+      return { value: datePart, valid: true };
+    };
+
+    const hasTargetDate = Object.prototype.hasOwnProperty.call(body, 'target_date');
+    const parsedTargetDate = parseIsoDateOnly(body.target_date);
+    if (hasTargetDate && !parsedTargetDate.valid) {
+      res.status(400).json({ error: 'Enter a valid Target achieved date (YYYY-MM-DD).' });
+      return;
+    }
+
+    const hasClosedAt = Object.prototype.hasOwnProperty.call(body, 'closed_at');
+    const parsedClosedAt = parseIsoDateOnly(body.closed_at);
+    if (hasClosedAt && !parsedClosedAt.valid) {
+      res.status(400).json({ error: 'Enter a valid Closed on date (YYYY-MM-DD).' });
+      return;
+    }
+
+    const hasExitPrice = Object.prototype.hasOwnProperty.call(body, 'exit_price');
+    let exitPriceInput: number | null = null;
+    if (hasExitPrice) {
+      const rawExit = String(body.exit_price ?? '').trim();
+      if (rawExit !== '') {
+        exitPriceInput = num(rawExit);
+        if (exitPriceInput === null || exitPriceInput <= 0) {
+          res.status(400).json({ error: 'Exit price must be a positive number.' });
+          return;
+        }
+      }
+    }
+    const hasExitReason = Object.prototype.hasOwnProperty.call(body, 'exit_reason');
+    const exitReasonInput = hasExitReason ? (String(body.exit_reason || '').trim() || null) : null;
+
     const now = new Date().toISOString();
     const existingIdx = id ? recommendations.findIndex((r) => r.id === id) : -1;
     const existing = existingIdx >= 0 ? recommendations[existingIdx] : null;
@@ -1318,7 +1359,10 @@ async function startServer() {
     if (highPrice === null) highPrice = Math.max(existing?.high_price || 0, ltp || 0) || null;
     else if (ltp !== null && ltp > highPrice) highPrice = ltp;
 
-    const targetDate = String(body.target_date || '').trim() || (target !== null && highPrice !== null && highPrice >= target ? todayIso() : null);
+    let targetDate = hasTargetDate ? parsedTargetDate.value : (existing?.target_date || null);
+    if (!hasTargetDate && !targetDate && target !== null && highPrice !== null && highPrice >= target) {
+      targetDate = todayIso();
+    }
     const rawOutcome = String(body.outcome || '').trim();
     const rawResult = String(body.result || '').trim();
     let outcome: 'Hit' | 'Miss' | null = rawOutcome === 'Hit' || rawOutcome === 'Miss' ? rawOutcome : null;
@@ -1333,6 +1377,24 @@ async function startServer() {
 
     if (existing) {
       const archivedNow = lifecycle.shouldArchive && existing.status === 'active';
+      let nextClosedAt = existing.closed_at;
+      if (archivedNow) {
+        nextClosedAt = parsedClosedAt.value ? `${parsedClosedAt.value}T00:00:00.000Z` : now;
+      } else if (existing.status === 'history' && parsedClosedAt.value) {
+        const existingDatePart = String(existing.closed_at || '').slice(0, 10);
+        nextClosedAt =
+          existingDatePart === parsedClosedAt.value
+            ? existing.closed_at
+            : `${parsedClosedAt.value}T00:00:00.000Z`;
+      }
+
+      const nextExitPrice = archivedNow
+        ? (hasExitPrice && exitPriceInput !== null ? exitPriceInput : ltp)
+        : (existing.status === 'history' && hasExitPrice ? exitPriceInput : existing.exit_price);
+      const nextExitReason = archivedNow
+        ? (hasExitReason && exitReasonInput ? exitReasonInput : lifecycle.exitReason)
+        : (existing.status === 'history' && hasExitReason ? exitReasonInput : existing.exit_reason);
+
       const updated: RecRow = {
         ...existing,
         symbol,
@@ -1358,18 +1420,28 @@ async function startServer() {
         outcome_date: outcomeDate,
         result: finalResult,
         status: archivedNow ? 'history' : existing.status,
-        exit_price: archivedNow ? ltp : existing.exit_price,
-        exit_reason: archivedNow ? lifecycle.exitReason : existing.exit_reason,
-        closed_at: archivedNow ? now : existing.closed_at,
+        exit_price: nextExitPrice,
+        exit_reason: nextExitReason,
+        closed_at: nextClosedAt,
         updated_at: now,
       };
       recommendations[existingIdx] = updated;
       res.json({
         recommendation: updated,
-        message: archivedNow ? `${symbol} saved and moved to history (${lifecycle.exitReason}).` : `${symbol} updated.`,
+        message: archivedNow ? `${symbol} saved and moved to history (${nextExitReason}).` : `${symbol} updated.`,
       });
       return;
     }
+
+    const nextExitPrice = lifecycle.shouldArchive
+      ? (hasExitPrice && exitPriceInput !== null ? exitPriceInput : ltp)
+      : null;
+    const nextExitReason = lifecycle.shouldArchive
+      ? (hasExitReason && exitReasonInput ? exitReasonInput : lifecycle.exitReason)
+      : null;
+    const nextClosedAt = lifecycle.shouldArchive
+      ? (parsedClosedAt.value ? `${parsedClosedAt.value}T00:00:00.000Z` : now)
+      : null;
 
     const created: RecRow = {
       id: crypto.randomBytes(8).toString('hex'),
@@ -1396,16 +1468,16 @@ async function startServer() {
       outcome_date: outcomeDate,
       result: finalResult,
       status: lifecycle.shouldArchive ? 'history' : 'active',
-      exit_price: lifecycle.shouldArchive ? ltp : null,
-      exit_reason: lifecycle.shouldArchive ? lifecycle.exitReason : null,
-      closed_at: lifecycle.shouldArchive ? now : null,
+      exit_price: nextExitPrice,
+      exit_reason: nextExitReason,
+      closed_at: nextClosedAt,
       created_at: now,
       updated_at: now,
     };
     recommendations.unshift(created);
     res.status(201).json({
       recommendation: created,
-      message: lifecycle.shouldArchive ? `${symbol} added directly to history (${lifecycle.exitReason}).` : `${symbol} published.`,
+      message: lifecycle.shouldArchive ? `${symbol} added directly to history (${nextExitReason}).` : `${symbol} published.`,
     });
   });
 
@@ -1417,7 +1489,7 @@ async function startServer() {
     }
     const idx = recommendations.findIndex((r) => r.id === req.params.id);
     if (idx < 0) {
-      res.status(404).json({ error: 'Recommendation not found.' });
+      res.status(404).json({ error: 'Idea not found.' });
       return;
     }
     const rec = recommendations[idx];

@@ -156,8 +156,8 @@ export function ChecklistPage({ onNavigate }: ChecklistPageProps) {
             </h2>
             <p className="mt-2 text-sm text-muted leading-relaxed">
               {user
-                ? 'Evaluate current buy-range recommendations against these twelve checks before deciding.'
-                : 'Create a free account to inspect active recommendations, defined buy ranges, and historical outcomes.'}
+                ? 'Evaluate current buy-range ideas against these twelve checks before deciding.'
+                : 'Create a free account to inspect active ideas, defined buy ranges, and historical outcomes.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -167,7 +167,7 @@ export function ChecklistPage({ onNavigate }: ChecklistPageProps) {
                 onClick={() => onNavigate('/recommendations')}
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span>Open recommendations</span>
+                <span>Open ideas</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (

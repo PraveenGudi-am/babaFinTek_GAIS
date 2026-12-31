@@ -38,6 +38,9 @@ function emptyForm(): RecommendationInput {
     target_date: '',
     outcome: '',
     result: '',
+    exit_price: '',
+    exit_reason: '',
+    closed_at: '',
   };
 }
 
@@ -60,9 +63,12 @@ function recToForm(rec: Recommendation): RecommendationInput {
     risk: rec.risk || '',
     thesis: rec.thesis || '',
     rec_date: rec.rec_date || todayIso(),
-    target_date: rec.target_date || '',
+    target_date: rec.target_date ? String(rec.target_date).slice(0, 10) : '',
     outcome: rec.outcome || '',
     result: getRecResult(rec) || '',
+    exit_price: rec.exit_price !== null && rec.exit_price !== undefined ? String(rec.exit_price) : '',
+    exit_reason: rec.exit_reason || '',
+    closed_at: rec.closed_at ? String(rec.closed_at).slice(0, 10) : '',
   };
 }
 
@@ -78,6 +84,8 @@ export function AdminPage() {
   // Add / Edit modal state
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<RecommendationInput>(emptyForm);
+  const [editingStatus, setEditingStatus] = useState<'active' | 'history' | null>(null);
+  const [hadTargetDate, setHadTargetDate] = useState(false);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [lookingUpLtp, setLookingUpLtp] = useState(false);
@@ -98,7 +106,7 @@ export function AdminPage() {
       if (err instanceof ApiError && err.status === 401) {
         return;
       }
-      setLoadError(err instanceof ApiError ? err.message : 'Failed to load recommendations.');
+      setLoadError(err instanceof ApiError ? err.message : 'Failed to load ideas.');
     } finally {
       setLoading(false);
     }
@@ -159,12 +167,16 @@ export function AdminPage() {
 
   const openNewForm = () => {
     setForm(emptyForm());
+    setEditingStatus(null);
+    setHadTargetDate(false);
     setFormError('');
     setFormOpen(true);
   };
 
   const openEditForm = (rec: Recommendation) => {
     setForm(recToForm(rec));
+    setEditingStatus(rec.status);
+    setHadTargetDate(Boolean(rec.target_date));
     setFormError('');
     setFormOpen(true);
   };
@@ -198,12 +210,21 @@ export function AdminPage() {
     setFormError('');
     setSaving(true);
     try {
-      const res = await api.saveRecommendation(form);
+      const payload: RecommendationInput = { ...form };
+      if (!form.target_date && !hadTargetDate) {
+        delete (payload as Partial<RecommendationInput>).target_date;
+      }
+      if (editingStatus !== 'history') {
+        delete payload.exit_price;
+        delete payload.exit_reason;
+        delete payload.closed_at;
+      }
+      const res = await api.saveRecommendation(payload);
       toast.push(res.message, 'ok');
       setFormOpen(false);
       await loadAll();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Could not save recommendation.');
+      setFormError(err instanceof ApiError ? err.message : 'Could not save idea.');
     } finally {
       setSaving(false);
     }
@@ -212,6 +233,13 @@ export function AdminPage() {
   const previewLtp = Number(form.ltp) || Number(form.buy_high) || null;
   const previewTarget = Number(form.target) || null;
   const previewUpside = pctFrom(previewTarget, previewLtp);
+  const previewExit = Number(form.exit_price) || null;
+  const previewEntryBase =
+    Number(form.entry_price) ||
+    ((Number(form.buy_low) && Number(form.buy_high))
+      ? (Number(form.buy_low) + Number(form.buy_high)) / 2
+      : null);
+  const previewRealised = editingStatus === 'history' ? pctFrom(previewExit, previewEntryBase) : null;
 
   return (
     <div className="max-w-7xl mx-auto px-5 md:px-8 py-10">
@@ -242,7 +270,7 @@ export function AdminPage() {
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Add recommendation</span>
+            <span>Add idea</span>
           </button>
         </div>
       </div>
@@ -268,7 +296,7 @@ export function AdminPage() {
             </div>
           ) : active.length === 0 ? (
             <div className="px-6 py-12 text-center text-sm text-muted">
-              No active recommendations. Click <span className="font-medium text-ink">Add recommendation</span> to publish one.
+              No active ideas. Click <span className="font-medium text-ink">Add idea</span> to publish one.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -283,7 +311,7 @@ export function AdminPage() {
                     <th className="py-3 px-3 text-right whitespace-nowrap">LTP</th>
                     <th className="py-3 px-3 text-right whitespace-nowrap">Target</th>
                     <th className="py-3 px-3 text-right whitespace-nowrap">Stop</th>
-                    <th className="py-3 px-3 text-left whitespace-nowrap">Rec. date</th>
+                    <th className="py-3 px-3 text-left whitespace-nowrap">Idea date</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Horizon end</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Result</th>
                     <th className="py-3 px-4 text-left whitespace-nowrap">Actions</th>
@@ -438,6 +466,7 @@ export function AdminPage() {
                     <th className="py-3 px-4 text-left whitespace-nowrap">Stock</th>
                     <th className="py-3 px-3 text-right whitespace-nowrap">Exit price</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Result</th>
+                    <th className="py-3 px-3 text-left whitespace-nowrap">Target hit</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Closed on</th>
                     <th className="py-3 px-3 text-left whitespace-nowrap">Reason</th>
                     <th className="py-3 px-4 text-left whitespace-nowrap">Actions</th>
@@ -497,7 +526,10 @@ export function AdminPage() {
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 font-mono text-xs tabular-nums text-muted">
+                      <td className="py-3 px-3 font-mono text-xs tabular-nums text-muted whitespace-nowrap">
+                        {formatDate(rec.target_date)}
+                      </td>
+                      <td className="py-3 px-3 font-mono text-xs tabular-nums text-muted whitespace-nowrap">
                         {formatDate(rec.closed_at)}
                       </td>
                       <td className="py-3 px-3 text-xs text-muted">{rec.exit_reason || '—'}</td>
@@ -544,7 +576,7 @@ export function AdminPage() {
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-line">
               <div>
                 <h2 className="font-display text-2xl font-medium text-ink">
-                  {form.id ? `Edit ${form.symbol}` : 'Add recommendation'}
+                  {form.id ? `Edit ${form.symbol}` : 'Add idea'}
                 </h2>
                 <p className="text-xs text-muted mt-1">
                   Leave LTP blank to fetch delayed price automatically on save or symbol blur.
@@ -709,7 +741,7 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-ink mb-1">Rec. date</label>
+                  <label className="block text-xs font-semibold text-ink mb-1">Idea date</label>
                   <input
                     type="date"
                     value={form.rec_date}
@@ -747,6 +779,55 @@ export function AdminPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1">Target achieved date</label>
+                  <input
+                    type="date"
+                    value={form.target_date}
+                    onChange={(e) => setForm((p) => ({ ...p, target_date: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm font-mono rounded-md border border-line bg-canvas text-ink"
+                  />
+                </div>
+                {editingStatus === 'history' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-ink mb-1">Exit price</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={form.exit_price || ''}
+                        onChange={(e) => setForm((p) => ({ ...p, exit_price: e.target.value }))}
+                        placeholder="Exit price"
+                        className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md border border-line bg-canvas text-ink"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="block text-xs font-semibold text-ink mb-1">Closed on</label>
+                      <input
+                        type="date"
+                        value={form.closed_at || ''}
+                        onChange={(e) => setForm((p) => ({ ...p, closed_at: e.target.value }))}
+                        className="w-full px-3 py-2 text-sm font-mono rounded-md border border-line bg-canvas text-ink"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {editingStatus === 'history' && (
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1">Exit reason</label>
+                  <input
+                    value={form.exit_reason || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, exit_reason: e.target.value }))}
+                    placeholder="Target achieved, Stop loss hit, Horizon reached, Archived by admin"
+                    className="w-full px-3 py-2 text-sm rounded-md border border-line bg-canvas text-ink"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-ink mb-1">Research thesis</label>
                 <textarea
@@ -760,9 +841,13 @@ export function AdminPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-line">
                 <div className="text-xs text-muted font-mono tabular-nums">
-                  {previewUpside !== null
-                    ? `Estimated upside: ${formatPct(previewUpside)}`
-                    : 'Enter target & price to preview upside'}
+                  {editingStatus === 'history'
+                    ? previewRealised !== null
+                      ? `Realised return: ${formatPct(previewRealised)}`
+                      : 'Enter exit price & entry to preview return'
+                    : previewUpside !== null
+                      ? `Estimated upside: ${formatPct(previewUpside)}`
+                      : 'Enter target & price to preview upside'}
                 </div>
                 <div className="flex items-center gap-2.5">
                   <button
@@ -795,7 +880,7 @@ export function AdminPage() {
               Delete {confirmDelete.symbol}?
             </h3>
             <p className="mt-2 text-sm text-muted">
-              This removes the recommendation permanently from the database. You can archive it
+              This removes the idea permanently from the database. You can archive it
               instead to keep the track record.
             </p>
             <div className="mt-6 flex items-center justify-end gap-2.5">

@@ -88,8 +88,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 )}
               </div>
               <figcaption className="mt-2.5 text-xs text-muted">
-                Recommendations stay active until the target is achieved, stop loss is hit, or the
-                horizon date is reached.
+                Ideas stay active until the target is achieved, stop loss is hit, or the horizon
+                date is reached.
               </figcaption>
             </figure>
           </div>
@@ -170,8 +170,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </h2>
               <p className="mt-2.5 text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl mx-auto lg:mx-0">
                 {user
-                  ? 'Explore active recommendations, price-range meters, sector exposure, and detailed stock notes.'
-                  : 'Recommendations and historical performance charts are visible to signed-in members only. Registration is free and takes a few seconds.'}
+                  ? 'Explore active ideas, price-range meters, sector exposure, and detailed stock notes.'
+                  : 'Ideas and historical performance charts are visible to signed-in members only. Registration is free and takes a few seconds.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3">
@@ -181,7 +181,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   onClick={() => onNavigate('/recommendations')}
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-[#20C997] text-[#0C1C2B] hover:bg-[#38d9a9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>Open recommendations</span>
+                  <span>Open ideas</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
