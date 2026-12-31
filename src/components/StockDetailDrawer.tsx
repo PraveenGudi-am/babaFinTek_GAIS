@@ -173,7 +173,7 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
         {/* Drawer scrollable content */}
         <div className="flex-1 overflow-y-auto px-6 py-6 space-y-7">
           {/* Headline metrics */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-5 pb-6 border-b border-line">
+          <div className={`grid gap-5 pb-6 border-b border-line ${isHistory ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
             {isHistory ? (
               <>
                 <div>
@@ -190,12 +190,6 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
                     }`}
                   >
                     {formatPct(realised)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted">Peak high</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
-                    {formatPrice(rec.high_price, rec.currency)}
                   </p>
                 </div>
                 <div>
@@ -376,7 +370,9 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
               {[
                 { label: 'Buy range', value: formatRange(rec.buy_low, rec.buy_high, rec.currency), mono: true },
                 { label: 'Entry price', value: formatPrice(rec.entry_price, rec.currency), mono: true },
-                { label: 'Peak high observed', value: formatPrice(rec.high_price, rec.currency), mono: true },
+                ...(!isHistory
+                  ? [{ label: 'Peak high observed', value: formatPrice(rec.high_price, rec.currency), mono: true }]
+                  : []),
                 { label: 'Target price', value: formatPrice(rec.target, rec.currency), mono: true },
                 { label: 'Stop loss', value: formatPrice(rec.stop_loss, rec.currency), mono: true },
                 { label: 'Horizon', value: rec.horizon || '—', mono: false },
