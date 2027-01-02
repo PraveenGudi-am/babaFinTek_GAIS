@@ -47,14 +47,28 @@ export async function ensureSchema(env) {
         'rec_date TEXT, target_date TEXT, outcome TEXT, outcome_date TEXT, result TEXT, ' +
         'exit_price REAL, exit_reason TEXT, closed_at TEXT, created_at TEXT, updated_at TEXT)'
     ),
+    env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS email_verifications (' +
+        'id TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL, ' +
+        'token_hash TEXT UNIQUE NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT)'
+    ),
+    env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS audit_logs (' +
+        'id TEXT PRIMARY KEY, actor_user_id TEXT, actor_email TEXT, action TEXT NOT NULL, ' +
+        'target_type TEXT, target_id TEXT, details TEXT, created_at TEXT NOT NULL)'
+    ),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_rec_status ON recommendations (status)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets (user_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_resets_expires ON password_resets (expires_at)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_otps_email ON email_otps (email)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_otps_expires ON email_otps (expires_at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_verify_user ON email_verifications (user_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_verify_expires ON email_verifications (expires_at)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys (user_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_webauthn_exp ON webauthn_challenges (expires_at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs (actor_user_id)'),
   ]);
 
   const migrations = [
@@ -70,6 +84,11 @@ export async function ensureSchema(env) {
     'ALTER TABLE recommendations ADD COLUMN market TEXT',
     'ALTER TABLE users ADD COLUMN role TEXT',
     'ALTER TABLE users ADD COLUMN password_updated_at TEXT',
+    'ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 1',
+    "ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'",
+    'ALTER TABLE users ADD COLUMN consent_at TEXT',
+    'ALTER TABLE users ADD COLUMN consent_version TEXT',
+    'ALTER TABLE users ADD COLUMN adult_confirmed_at TEXT',
     'ALTER TABLE recommendations ADD COLUMN result TEXT',
     'CREATE INDEX IF NOT EXISTS idx_rec_result ON recommendations (result)',
   ];
@@ -104,6 +123,11 @@ export function serializeUser(row) {
     provider: row.provider || 'email',
     is_admin: isAdmin,
     role: row.role || (isAdmin ? 'admin' : 'member'),
+    email_verified: row.email_verified === undefined || row.email_verified === null ? true : Number(row.email_verified) === 1,
+    status: row.status || 'active',
+    created_at: row.created_at || null,
+    consent_at: row.consent_at || null,
+    consent_version: row.consent_version || null,
   };
 }
 

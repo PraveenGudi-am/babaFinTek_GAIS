@@ -13,6 +13,9 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/fraunces": "^6.0.4",
+    "@fontsource/jetbrains-mono": "^6.0.3",
+    "@fontsource/plus-jakarta-sans": "^6.0.2",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",

@@ -396,6 +396,10 @@ export function StockDetailDrawer({ rec, onClose }: StockDetailDrawerProps) {
                 </div>
               ))}
             </dl>
+            <p className="mt-4 text-[11px] leading-relaxed text-muted">
+              Educational research only — not SEBI, SEC, or BaFin registered investment advice. Contributors may hold,
+              buy, or sell mentioned securities. Prices are delayed third-party reference quotes; verify with your broker.
+            </p>
           </div>
         </div>
       </aside>

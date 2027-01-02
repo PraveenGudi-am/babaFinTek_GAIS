@@ -54,6 +54,23 @@ type UserRow = {
   provider: string;
   is_admin: boolean;
   role: 'admin' | 'member';
+  email_verified: boolean;
+  status: 'active' | 'suspended';
+  created_at: string;
+  consent_at: string | null;
+  consent_version: string | null;
+  adult_confirmed_at: string | null;
+};
+
+type AuditRow = {
+  id: string;
+  actor_user_id: string | null;
+  actor_email: string;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: string | null;
+  created_at: string;
 };
 
 // In-memory preview store mirroring the exact 3 live D1 stocks from BabaFintek Research.
@@ -162,6 +179,12 @@ const users: UserRow[] = [
     provider: 'preview',
     is_admin: true,
     role: 'admin',
+    email_verified: true,
+    status: 'active',
+    created_at: '2026-12-24T09:00:00.000Z',
+    consent_at: '2026-12-24T09:00:00.000Z',
+    consent_version: '2027-01-01',
+    adult_confirmed_at: '2026-12-24T09:00:00.000Z',
   },
   {
     id: 'preview-member',
@@ -171,15 +194,49 @@ const users: UserRow[] = [
     provider: 'preview',
     is_admin: false,
     role: 'member',
+    email_verified: true,
+    status: 'active',
+    created_at: '2026-12-24T09:05:00.000Z',
+    consent_at: '2026-12-24T09:05:00.000Z',
+    consent_version: '2027-01-01',
+    adult_confirmed_at: '2026-12-24T09:05:00.000Z',
   },
 ];
 
+const CONSENT_VERSION = '2027-01-01';
 const sessions = new Map<string, string>();
 const passwordResets = new Map<string, { id: string; user_id: string; token_hash: string; expires_at: string; used_at: string | null; created_at: string }>();
 const emailOtps = new Map<string, { id: string; email: string; code_hash: string; token_hash: string; attempts: number; expires_at: string; used_at: string | null; created_at: string }>();
+const emailVerifications = new Map<string, { id: string; user_id: string; email: string; token_hash: string; expires_at: string; used_at: string | null; created_at: string }>();
+const auditLogs: AuditRow[] = [];
 const previewPasskeys = new Map<string, { id: string; user_id: string; public_key_spki: string; alg: number; sign_count: number; device_name: string; created_at: string; last_used_at: string | null }>();
 const previewChallenges = new Map<string, { id: string; challenge: string; user_id: string | null; purpose: 'register' | 'login'; expires_at: string; used_at: string | null }>();
 const previewRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function recordPreviewAudit(entry: Omit<AuditRow, 'id' | 'created_at'>) {
+  auditLogs.unshift({
+    id: crypto.randomBytes(8).toString('hex'),
+    ...entry,
+    created_at: new Date().toISOString(),
+  });
+  if (auditLogs.length > 200) auditLogs.length = 200;
+}
+
+function serializePreviewUser(u: UserRow) {
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    provider: u.provider,
+    is_admin: u.is_admin,
+    role: u.role,
+    email_verified: u.email_verified,
+    status: u.status,
+    created_at: u.created_at,
+    consent_at: u.consent_at,
+    consent_version: u.consent_version,
+  };
+}
 
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 128;
@@ -422,15 +479,11 @@ function getSessionUser(req: express.Request) {
   const userId = sessions.get(token);
   if (!userId) return null;
   const user = users.find((u) => u.id === userId);
-  if (!user) return null;
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    provider: user.provider,
-    is_admin: user.is_admin,
-    role: user.role,
-  };
+  if (!user || user.status === 'suspended') {
+    sessions.delete(token);
+    return null;
+  }
+  return serializePreviewUser(user);
 }
 
 function setSessionCookie(req: express.Request, res: express.Response, token: string, maxAge = 30 * 86400) {
@@ -568,11 +621,17 @@ async function startServer() {
     next(err);
   });
 
-  // Reject cross-origin browser mutations on API routes.
+  // Security headers and CSRF protection on API routes.
   app.use('/api', (req, res, next) => {
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !isSameOriginReq(req)) {
-      res.status(403).json({ error: 'Cross-origin request rejected.' });
-      return;
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site' || !isSameOriginReq(req)) {
+        res.status(403).json({ error: 'Cross-origin request rejected.' });
+        return;
+      }
     }
     next();
   });
@@ -637,6 +696,8 @@ async function startServer() {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const name = String(req.body?.name || '').trim().slice(0, 120);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const acceptedTerms = req.body?.acceptedTerms === true;
+    const confirmedAdult = req.body?.confirmedAdult === true;
     if (!isValidEmail(email)) {
       res.status(400).json({ error: 'Enter a valid email address.' });
       return;
@@ -646,33 +707,123 @@ async function startServer() {
       res.status(400).json({ error: pwCheck.error });
       return;
     }
+    if (!acceptedTerms) {
+      res.status(400).json({ error: 'Please accept the Privacy Policy and Terms of Service to create an account.' });
+      return;
+    }
+    if (!confirmedAdult) {
+      res.status(400).json({ error: 'Please confirm that you are at least 18 years old.' });
+      return;
+    }
     if (users.some((u) => u.email === email)) {
       res.status(409).json({ error: 'An account with this email already exists.' });
       return;
     }
-    const isAdmin = previewAdminEmails.includes(email);
+    const now = new Date().toISOString();
     const user: UserRow = {
       id: crypto.randomBytes(8).toString('hex'),
       email,
       name,
       password_hash: hashPassword(password),
       provider: 'email',
-      is_admin: isAdmin,
-      role: isAdmin ? 'admin' : 'member',
+      is_admin: false,
+      role: 'member',
+      email_verified: false,
+      status: 'active',
+      created_at: now,
+      consent_at: now,
+      consent_version: CONSENT_VERSION,
+      adult_confirmed_at: now,
     };
     users.push(user);
+    const verifyRaw = crypto.randomBytes(32).toString('base64url');
+    emailVerifications.set(crypto.randomBytes(8).toString('hex'), {
+      id: crypto.randomBytes(8).toString('hex'),
+      user_id: user.id,
+      email,
+      token_hash: sha256Hex(verifyRaw),
+      expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      used_at: null,
+      created_at: now,
+    });
+    recordPreviewAudit({
+      actor_user_id: user.id,
+      actor_email: email,
+      action: 'account.created',
+      target_type: 'user',
+      target_id: user.id,
+      details: `provider=email;consent=${CONSENT_VERSION}`,
+    });
     const token = crypto.randomBytes(24).toString('hex');
     sessions.set(token, user.id);
     setSessionCookie(req, res, token);
     res.status(201).json({
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        provider: user.provider,
-        is_admin: isAdmin,
-        role: user.role,
-      },
+      user: serializePreviewUser(user),
+      previewVerifyUrl: `/verify-email?token=${encodeURIComponent(verifyRaw)}`,
+    });
+  });
+
+  app.get('/api/auth/verify-email', (req, res) => {
+    const rawToken = String(req.query.token || '').trim();
+    if (!rawToken || rawToken.length < 20) {
+      res.status(400).json({ error: 'This verification link is invalid or incomplete.' });
+      return;
+    }
+    const tokenHash = sha256Hex(rawToken);
+    const row = [...emailVerifications.values()].find((r) => r.token_hash === tokenHash);
+    if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      res.status(400).json({ error: 'This verification link is invalid, expired, or already used.' });
+      return;
+    }
+    const user = users.find((u) => u.id === row.user_id);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    row.used_at = new Date().toISOString();
+    user.email_verified = true;
+    const shouldBeAdmin = previewAdminEmails.includes(user.email);
+    user.is_admin = shouldBeAdmin;
+    user.role = shouldBeAdmin ? 'admin' : 'member';
+    recordPreviewAudit({
+      actor_user_id: user.id,
+      actor_email: user.email,
+      action: 'email.verified',
+      target_type: 'user',
+      target_id: user.id,
+      details: shouldBeAdmin ? 'verified+admin_synced' : 'verified',
+    });
+    res.json({ ok: true, verified: true, message: 'Your email address has been verified.' });
+  });
+
+  app.post('/api/auth/resend-verification', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to resend a verification email.' });
+      return;
+    }
+    if (user.email_verified) {
+      res.json({ ok: true, message: 'Your email address is already verified.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    for (const r of emailVerifications.values()) {
+      if (r.user_id === user.id && !r.used_at) r.used_at = now;
+    }
+    const verifyRaw = crypto.randomBytes(32).toString('base64url');
+    emailVerifications.set(crypto.randomBytes(8).toString('hex'), {
+      id: crypto.randomBytes(8).toString('hex'),
+      user_id: user.id,
+      email: user.email,
+      token_hash: sha256Hex(verifyRaw),
+      expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      used_at: null,
+      created_at: now,
+    });
+    res.json({
+      ok: true,
+      message: 'A fresh verification email has been sent. Check your inbox and spam folder.',
+      previewVerifyUrl: `/verify-email?token=${encodeURIComponent(verifyRaw)}`,
     });
   });
 
@@ -689,40 +840,28 @@ async function startServer() {
       return;
     }
     const user = users.find((u) => u.email === email);
-    if (!user) {
-      res.status(401).json({
-        error:
-          'No account found in local preview memory (this preview does not connect to your live Cloudflare D1 users). Click Preview as Admin below or create a preview account.',
-      });
-      return;
-    }
-    if (!user.password_hash) {
-      res.status(401).json({
-        error: 'This preview account has no password. Use the Preview sign-in buttons below or reset password to set one.',
-      });
-      return;
-    }
-    if (!verifyPassword(password, user.password_hash)) {
+    if (!user || !user.password_hash || !verifyPassword(password, user.password_hash)) {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
-    if (!user.is_admin && previewAdminEmails.includes(email)) {
-      user.is_admin = true;
-      user.role = 'admin';
+    if (user.status === 'suspended') {
+      res.status(403).json({ error: 'This account has been suspended. Please contact support.' });
+      return;
+    }
+    if (user.email_verified) {
+      const shouldBeAdmin = previewAdminEmails.includes(email);
+      if (shouldBeAdmin !== user.is_admin) {
+        user.is_admin = shouldBeAdmin;
+        user.role = shouldBeAdmin ? 'admin' : 'member';
+      }
+    } else if (user.is_admin) {
+      user.is_admin = false;
+      user.role = 'member';
     }
     const token = crypto.randomBytes(24).toString('hex');
     sessions.set(token, user.id);
     setSessionCookie(req, res, token);
-    res.json({
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        provider: user.provider,
-        is_admin: user.is_admin,
-        role: user.role,
-      },
-    });
+    res.json({ user: serializePreviewUser(user) });
   });
 
   app.post('/api/auth/forgot-password', async (req, res) => {
@@ -945,6 +1084,7 @@ async function startServer() {
     row.used_at = nowIso;
     let user = users.find((u) => u.email === row!.email);
     const isAdmin = previewAdminEmails.includes(row.email);
+    const now = new Date().toISOString();
     if (!user) {
       user = {
         id: crypto.randomBytes(8).toString('hex'),
@@ -954,26 +1094,28 @@ async function startServer() {
         provider: 'email-otp',
         is_admin: isAdmin,
         role: isAdmin ? 'admin' : 'member',
+        email_verified: true,
+        status: 'active',
+        created_at: now,
+        consent_at: now,
+        consent_version: CONSENT_VERSION,
+        adult_confirmed_at: null,
       };
       users.push(user);
-    } else if (isAdmin && !user.is_admin) {
-      user.is_admin = true;
-      user.role = 'admin';
+    } else {
+      if (user.status === 'suspended') {
+        res.status(403).json({ error: 'This account has been suspended. Please contact support.' });
+        return;
+      }
+      user.email_verified = true;
+      user.is_admin = isAdmin;
+      user.role = isAdmin ? 'admin' : 'member';
     }
 
     const token = crypto.randomBytes(24).toString('hex');
     sessions.set(token, user.id);
     setSessionCookie(req, res, token);
-    res.json({
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        provider: user.provider,
-        is_admin: user.is_admin,
-        role: user.role,
-      },
-    });
+    res.json({ user: serializePreviewUser(user) });
   });
 
   // Passkeys / WebAuthn endpoints (preview mirror using Node Web Crypto).
@@ -1198,6 +1340,284 @@ async function startServer() {
     if (cookies.bf_sid) sessions.delete(cookies.bf_sid);
     setSessionCookie(req, res, '', 0);
     res.json({ ok: true });
+  });
+
+  // Account Center (GDPR Art. 17/20, DPDP Sec. 12, CCPA)
+  app.post('/api/account/password', (req, res) => {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      res.status(401).json({ error: 'Sign in to change your password.' });
+      return;
+    }
+    const user = users.find((u) => u.id === sessionUser.id);
+    if (!user || !user.password_hash) {
+      res.status(400).json({ error: 'This account does not use a password. Sign in with your provider or passkey.' });
+      return;
+    }
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (!verifyPassword(currentPassword, user.password_hash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    const pwCheck = validatePassword(newPassword);
+    if (!pwCheck.ok) {
+      res.status(400).json({ error: pwCheck.error });
+      return;
+    }
+    user.password_hash = hashPassword(newPassword);
+    const currentSid = parseCookies(req.headers.cookie).bf_sid;
+    for (const [sid, uid] of sessions.entries()) {
+      if (uid === user.id && sid !== currentSid) sessions.delete(sid);
+    }
+    recordPreviewAudit({
+      actor_user_id: user.id,
+      actor_email: user.email,
+      action: 'password.changed',
+      target_type: 'user',
+      target_id: user.id,
+      details: 'revoked_other_sessions',
+    });
+    res.json({ ok: true, message: 'Password updated. All other devices have been signed out.' });
+  });
+
+  app.get('/api/account/export', (req, res) => {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      res.status(401).json({ error: 'Sign in to export your data.' });
+      return;
+    }
+    const user = users.find((u) => u.id === sessionUser.id);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const passkeys = [...previewPasskeys.values()]
+      .filter((p) => p.user_id === user.id)
+      .map((p) => ({ id: p.id, device_name: p.device_name, created_at: p.created_at, last_used_at: p.last_used_at }));
+    const activeSessions = [...sessions.values()].filter((uid) => uid === user.id).length;
+    res.json({
+      exported_at: new Date().toISOString(),
+      service: 'BabaFintek Research',
+      profile: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        provider: user.provider,
+        role: user.role,
+        email_verified: user.email_verified,
+        status: user.status,
+        created_at: user.created_at,
+        consent_at: user.consent_at,
+        consent_version: user.consent_version,
+        adult_confirmed_at: user.adult_confirmed_at,
+      },
+      active_sessions_count: activeSessions,
+      passkeys,
+    });
+  });
+
+  app.post('/api/account/sessions/revoke-all', (req, res) => {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      res.status(401).json({ error: 'Sign in to manage sessions.' });
+      return;
+    }
+    const currentSid = parseCookies(req.headers.cookie).bf_sid;
+    for (const [sid, uid] of sessions.entries()) {
+      if (uid === sessionUser.id && sid !== currentSid) sessions.delete(sid);
+    }
+    recordPreviewAudit({
+      actor_user_id: sessionUser.id,
+      actor_email: sessionUser.email,
+      action: 'sessions.revoked_others',
+      target_type: 'user',
+      target_id: sessionUser.id,
+      details: 'self_service',
+    });
+    res.json({ ok: true, message: 'Signed out of all other devices.' });
+  });
+
+  app.delete('/api/account', (req, res) => {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      res.status(401).json({ error: 'Sign in to delete your account.' });
+      return;
+    }
+    const idx = users.findIndex((u) => u.id === sessionUser.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const user = users[idx];
+    if (req.body?.confirm !== 'DELETE') {
+      res.status(400).json({ error: 'Type DELETE to confirm permanent account deletion.' });
+      return;
+    }
+    if (user.password_hash) {
+      const pw = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!verifyPassword(pw, user.password_hash)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+    }
+    for (const [sid, uid] of sessions.entries()) if (uid === user.id) sessions.delete(sid);
+    for (const [k, pk] of previewPasskeys.entries()) if (pk.user_id === user.id) previewPasskeys.delete(k);
+    for (const [k, r] of emailVerifications.entries()) if (r.user_id === user.id) emailVerifications.delete(k);
+    for (const [k, r] of emailOtps.entries()) if (r.email === user.email) emailOtps.delete(k);
+    for (const [k, r] of passwordResets.entries()) if (r.user_id === user.id) passwordResets.delete(k);
+    for (const [k, c] of previewChallenges.entries()) if (c.user_id === user.id) previewChallenges.delete(k);
+    for (const entry of auditLogs) {
+      if (entry.actor_user_id === user.id || entry.actor_email === user.email) {
+        entry.actor_user_id = null;
+        entry.actor_email = 'deleted-user';
+      }
+      if (entry.target_type === 'user' && entry.target_id === user.id) {
+        entry.target_id = 'erased';
+      }
+    }
+    users.splice(idx, 1);
+    recordPreviewAudit({
+      actor_user_id: null,
+      actor_email: 'deleted-user',
+      action: 'account.deleted',
+      target_type: 'user',
+      target_id: 'erased',
+      details: 'self_service_erasure',
+    });
+    setSessionCookie(req, res, '', 0);
+    res.json({ ok: true, message: 'Your account and personal data have been permanently deleted.' });
+  });
+
+  // Admin Users & Audit Logs
+  app.get('/api/admin/users', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user || !user.is_admin) {
+      res.status(403).json({ error: 'Not authorised' });
+      return;
+    }
+    const list = users.map((u) => ({
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      provider: u.provider,
+      is_admin: u.is_admin,
+      role: u.role,
+      email_verified: u.email_verified,
+      status: u.status,
+      created_at: u.created_at,
+      consent_at: u.consent_at,
+      consent_version: u.consent_version,
+      active_sessions: [...sessions.values()].filter((uid) => uid === u.id).length,
+      passkeys_count: [...previewPasskeys.values()].filter((p) => p.user_id === u.id).length,
+    }));
+    res.json({ users: list });
+  });
+
+  app.post('/api/admin/users/:id/status', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user || !user.is_admin) {
+      res.status(403).json({ error: 'Not authorised' });
+      return;
+    }
+    const target = users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    if (target.id === user.id) {
+      res.status(400).json({ error: 'You cannot suspend your own account.' });
+      return;
+    }
+    const nextStatus = req.body?.status === 'suspended' ? 'suspended' : 'active';
+    target.status = nextStatus;
+    if (nextStatus === 'suspended') {
+      for (const [sid, uid] of sessions.entries()) if (uid === target.id) sessions.delete(sid);
+    }
+    recordPreviewAudit({
+      actor_user_id: user.id,
+      actor_email: user.email,
+      action: nextStatus === 'suspended' ? 'admin.user_suspended' : 'admin.user_activated',
+      target_type: 'user',
+      target_id: target.id,
+      details: `status=${nextStatus}`,
+    });
+    res.json({ ok: true, status: nextStatus, message: `User ${nextStatus}.` });
+  });
+
+  app.post('/api/admin/users/:id/revoke-sessions', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user || !user.is_admin) {
+      res.status(403).json({ error: 'Not authorised' });
+      return;
+    }
+    const target = users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    for (const [sid, uid] of sessions.entries()) if (uid === target.id) sessions.delete(sid);
+    recordPreviewAudit({
+      actor_user_id: user.id,
+      actor_email: user.email,
+      action: 'admin.sessions_revoked',
+      target_type: 'user',
+      target_id: target.id,
+      details: 'revoked_all',
+    });
+    res.json({ ok: true, message: 'All sessions revoked for user.' });
+  });
+
+  app.delete('/api/admin/users/:id', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user || !user.is_admin) {
+      res.status(403).json({ error: 'Not authorised' });
+      return;
+    }
+    if (req.params.id === user.id) {
+      res.status(400).json({ error: 'Use Account settings to delete your own account.' });
+      return;
+    }
+    const idx = users.findIndex((u) => u.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    const target = users[idx];
+    for (const [sid, uid] of sessions.entries()) if (uid === target.id) sessions.delete(sid);
+    for (const [k, pk] of previewPasskeys.entries()) if (pk.user_id === target.id) previewPasskeys.delete(k);
+    for (const [k, r] of emailVerifications.entries()) if (r.user_id === target.id) emailVerifications.delete(k);
+    for (const [k, r] of emailOtps.entries()) if (r.email === target.email) emailOtps.delete(k);
+    for (const [k, r] of passwordResets.entries()) if (r.user_id === target.id) passwordResets.delete(k);
+    for (const [k, c] of previewChallenges.entries()) if (c.user_id === target.id) previewChallenges.delete(k);
+    for (const entry of auditLogs) {
+      if (entry.actor_user_id === target.id || entry.actor_email === target.email) {
+        entry.actor_user_id = null;
+        entry.actor_email = 'deleted-user';
+      }
+      if (entry.target_type === 'user' && entry.target_id === target.id) {
+        entry.target_id = 'erased';
+      }
+    }
+    users.splice(idx, 1);
+    recordPreviewAudit({
+      actor_user_id: user.id,
+      actor_email: user.email,
+      action: 'admin.user_deleted',
+      target_type: 'user',
+      target_id: 'erased',
+      details: 'admin_erasure',
+    });
+    res.json({ ok: true, message: 'User deleted permanently.' });
+  });
+
+  app.get('/api/admin/audit-logs', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user || !user.is_admin) {
+      res.status(403).json({ error: 'Not authorised' });
+      return;
+    }
+    res.json({ logs: auditLogs.slice(0, 100) });
   });
 
   app.get('/api/recommendations', async (req, res) => {

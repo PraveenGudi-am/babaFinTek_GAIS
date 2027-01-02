@@ -1,4 +1,4 @@
-import type { ChartResponse, Recommendation, RecommendationInput, User } from '../types';
+import type { AdminUserRecord, AuditLogEntry, ChartResponse, Recommendation, RecommendationInput, User } from '../types';
 
 export class ApiError extends Error {
   status: number;
@@ -59,10 +59,53 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
-  signup: (name: string, email: string, password: string, turnstileToken?: string) =>
-    request<{ user: User }>('/api/auth/signup', {
+  signup: (
+    name: string,
+    email: string,
+    password: string,
+    options?: { turnstileToken?: string; acceptedTerms?: boolean; confirmedAdult?: boolean }
+  ) =>
+    request<{ user: User; previewVerifyUrl?: string }>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password, turnstileToken }),
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        turnstileToken: options?.turnstileToken,
+        acceptedTerms: options?.acceptedTerms === true,
+        confirmedAdult: options?.confirmedAdult === true,
+      }),
+    }),
+
+  verifyEmail: (token: string) =>
+    request<{ ok: boolean; verified: boolean; message: string }>(
+      `/api/auth/verify-email?token=${encodeURIComponent(token)}`
+    ),
+
+  resendVerification: () =>
+    request<{ ok: boolean; message: string; previewVerifyUrl?: string }>('/api/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>('/api/account/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  exportAccountData: () => request<Record<string, unknown>>('/api/account/export'),
+
+  revokeAllSessions: () =>
+    request<{ ok: boolean; message: string }>('/api/account/sessions/revoke-all', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  deleteAccount: (confirm: string, password?: string) =>
+    request<{ ok: boolean; message: string }>('/api/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm, password: password || '' }),
     }),
 
   forgotPassword: (email: string, turnstileToken?: string) =>
@@ -172,4 +215,25 @@ export const api = {
       summary: { updated: number; archived: number; classified: number; failed: number };
       message: string;
     }>('/api/admin/refresh', { method: 'POST' }),
+
+  adminListUsers: () => request<{ users: AdminUserRecord[] }>('/api/admin/users'),
+
+  adminSetUserStatus: (id: string, status: 'active' | 'suspended') =>
+    request<{ ok: boolean; status: string; message: string }>(
+      `/api/admin/users/${encodeURIComponent(id)}/status`,
+      { method: 'POST', body: JSON.stringify({ status }) }
+    ),
+
+  adminRevokeUserSessions: (id: string) =>
+    request<{ ok: boolean; message: string }>(
+      `/api/admin/users/${encodeURIComponent(id)}/revoke-sessions`,
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
+
+  adminDeleteUser: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  adminAuditLogs: () => request<{ logs: AuditLogEntry[] }>('/api/admin/audit-logs'),
 };

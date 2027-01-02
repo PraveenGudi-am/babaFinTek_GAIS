@@ -8,13 +8,14 @@ import { TurnstileWidget } from '../components/TurnstileWidget';
 import { BrandLogo } from '../components/BrandLogo';
 import type { RoutePath } from '../components/Layout';
 
-type AuthMode = 'login' | 'signup' | 'forgot' | 'reset' | 'magic';
+type AuthMode = 'login' | 'signup' | 'forgot' | 'reset' | 'magic' | 'verify';
 
 type AuthPageProps = {
   mode: AuthMode;
   initialError?: string;
   resetToken?: string;
   magicToken?: string;
+  verifyToken?: string;
   onNavigate: (path: RoutePath) => void;
 };
 
@@ -23,6 +24,7 @@ export function AuthPage({
   initialError = '',
   resetToken = '',
   magicToken = '',
+  verifyToken = '',
   onNavigate,
 }: AuthPageProps) {
   const {
@@ -64,11 +66,15 @@ export function AuthPage({
   );
   const [resetDone, setResetDone] = useState(false);
   const [magicStatus, setMagicStatus] = useState<'verifying' | 'error'>('verifying');
+  const [verifyStatus, setVerifyStatus] = useState<'verifying' | 'ok' | 'error'>('verifying');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [confirmedAdult, setConfirmedAdult] = useState(false);
 
   const isSignup = mode === 'signup';
   const isForgot = mode === 'forgot';
   const isReset = mode === 'reset';
   const isMagic = mode === 'magic';
+  const isVerify = mode === 'verify';
   const isLogin = mode === 'login';
   const hasAnySocial = googleEnabled || microsoftEnabled || appleEnabled;
   const webAuthnReady = isWebAuthnSupported();
@@ -89,6 +95,8 @@ export function AuthPage({
     setOtpSent(false);
     setShowPassword(false);
     setResetDone(false);
+    setAcceptedTerms(false);
+    setConfirmedAdult(false);
     setTurnstileToken('');
     setTurnstileReset((n) => n + 1);
   }, [mode, initialError]);
@@ -142,6 +150,34 @@ export function AuthPage({
       cancelled = true;
     };
   }, [isMagic, magicToken, onNavigate, setSessionUser, toast]);
+
+  useEffect(() => {
+    if (!isVerify) return;
+    if (!verifyToken) {
+      setVerifyStatus('error');
+      setError('This verification link is invalid or incomplete.');
+      return;
+    }
+    let cancelled = false;
+    setVerifyStatus('verifying');
+    api
+      .verifyEmail(verifyToken)
+      .then((res) => {
+        if (cancelled) return;
+        setVerifyStatus('ok');
+        setInfoMessage(res.message || 'Your email address has been verified.');
+        toast.push('Email verified successfully.', 'ok');
+        void refresh();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setVerifyStatus('error');
+        setError(err instanceof ApiError ? err.message : 'This verification link could not be verified.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVerify, verifyToken, refresh, toast]);
 
   const handlePasskeySignIn = async () => {
     setError('');
@@ -278,13 +314,29 @@ export function AuthPage({
         setError('Passwords do not match.');
         return;
       }
+      if (!acceptedTerms) {
+        setError('Please accept the Privacy Policy and Terms of Service to create an account.');
+        return;
+      }
+      if (!confirmedAdult) {
+        setError('Please confirm that you are at least 18 years old.');
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
       if (isSignup) {
-        await signup(name.trim(), email.trim(), password, turnstileToken);
-        toast.push('Account created. Welcome to BabaFintek Research.', 'ok');
+        const res = await signup(name.trim(), email.trim(), password, {
+          turnstileToken,
+          acceptedTerms,
+          confirmedAdult,
+        });
+        toast.push('Account created. Please check your inbox to verify your email.', 'ok');
+        if (res.previewVerifyUrl) {
+          openSpaUrl(res.previewVerifyUrl);
+          return;
+        }
       } else {
         await login(email.trim(), password);
         toast.push('Signed in successfully.', 'ok');
@@ -349,6 +401,47 @@ export function AuthPage({
               className="mt-6 w-full py-2.5 px-4 text-sm font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors cursor-pointer"
             >
               Back to sign in
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (isVerify) {
+    return (
+      <div className="max-w-md mx-auto px-5 py-16">
+        <div className="rounded-lg border border-line bg-surface p-7 md:p-8 text-center">
+          <div className="mb-5 flex justify-center">
+            <BrandLogo
+              variant="full"
+              alt="BabaFintek Research — Insight. Precision. Growth."
+              className="h-16"
+            />
+          </div>
+          <h1 className="font-display text-2xl font-medium text-ink">
+            {verifyStatus === 'verifying'
+              ? 'Verifying your email...'
+              : verifyStatus === 'ok'
+                ? 'Email verified'
+                : 'Verification failed'}
+          </h1>
+          <p className="mt-2 text-sm text-muted">
+            {verifyStatus === 'verifying'
+              ? 'Confirming your email address with BabaFintek Research.'
+              : verifyStatus === 'ok'
+                ? infoMessage || 'Your email address has been verified.'
+                : error || 'This verification link is invalid, expired, or already used.'}
+          </p>
+          {verifyStatus === 'verifying' ? (
+            <div className="mt-6 h-2 w-40 mx-auto rounded-full bg-surface-alt animate-pulse" />
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate(verifyStatus === 'ok' ? '/recommendations' : '/login')}
+              className="mt-6 w-full py-2.5 px-4 text-sm font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors cursor-pointer"
+            >
+              {verifyStatus === 'ok' ? 'Continue to ideas' : 'Back to sign in'}
             </button>
           )}
         </div>
@@ -791,6 +884,56 @@ export function AuthPage({
                   autoComplete="new-password"
                   className="w-full px-3 py-2 text-sm rounded-md border border-line bg-canvas text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
                 />
+              </div>
+            )}
+
+            {isSignup && (
+              <div className="space-y-2.5 pt-1">
+                <label className="flex items-start gap-2.5 text-xs text-muted leading-relaxed cursor-pointer">
+                  <input
+                    id="auth-accept-terms"
+                    type="checkbox"
+                    required
+                    checked={acceptedTerms}
+                    onChange={(e) => setAcceptedTerms(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-line accent-accent shrink-0"
+                  />
+                  <span>
+                    I have read and agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/privacy')}
+                      className="font-semibold text-accent hover:underline cursor-pointer"
+                    >
+                      Privacy Policy
+                    </button>{' '}
+                    and{' '}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/terms')}
+                      className="font-semibold text-accent hover:underline cursor-pointer"
+                    >
+                      Terms of Service
+                    </button>
+                    .
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-muted leading-relaxed cursor-pointer">
+                  <input
+                    id="auth-confirm-adult"
+                    type="checkbox"
+                    required
+                    checked={confirmedAdult}
+                    onChange={(e) => setConfirmedAdult(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-line accent-accent shrink-0"
+                  />
+                  <span>I confirm that I am at least 18 years old.</span>
+                </label>
+
+                <p className="text-[11px] text-muted pl-6">
+                  No spam. We never sell or share your email.
+                </p>
               </div>
             )}
 

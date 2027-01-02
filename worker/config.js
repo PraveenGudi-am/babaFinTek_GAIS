@@ -11,6 +11,8 @@ export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
 export const RESET_TOKEN_MINUTES = 30;
 export const EMAIL_OTP_MINUTES = 10;
+export const EMAIL_VERIFY_HOURS = 24;
+export const CONSENT_VERSION = '2027-01-01';
 export const OTP_MAX_ATTEMPTS = 5;
 export const PASSKEY_CHALLENGE_MINUTES = 5;
 
@@ -18,7 +20,38 @@ export const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
+
+export const HTML_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://challenges.cloudflare.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self' https://accounts.google.com https://login.microsoftonline.com https://appleid.apple.com",
+].join('; ');
+
+export function applyHtmlSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(k, v);
+  }
+  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  const ct = (headers.get('Content-Type') || '').toLowerCase();
+  if (ct.includes('text/html')) {
+    headers.set('Content-Security-Policy', HTML_CSP);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 export function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -121,6 +154,9 @@ export function timingSafeEqualStr(a, b) {
  * Requests without an Origin header (non-browser API calls) are allowed.
  */
 export function isSameOrigin(request) {
+  const fetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (fetchSite === 'cross-site') return false;
+
   const originHeader = request.headers.get('Origin');
   if (!originHeader) return true;
   try {

@@ -1,6 +1,7 @@
 import {
   SECURITY_HEADERS,
   SITE,
+  applyHtmlSecurityHeaders,
   isSameOrigin,
   json,
   newId,
@@ -12,18 +13,33 @@ import { ensureSchema, serializeRecommendation } from './db.js';
 import {
   getActiveEmailProvider,
   getUser,
+  handleChangePassword,
+  handleDeleteAccount,
   handleEmailOtpRequest,
   handleEmailOtpVerify,
+  handleExportAccountData,
   handleForgotPassword,
   handleGoogleCallback,
   handleGoogleStart,
   handleLogin,
   handleLogout,
+  handleResendVerification,
   handleResetPassword,
   handleResetStatus,
+  handleRevokeAllSessions,
   handleSignup,
+  handleVerifyEmail,
   hasEmailProvider,
 } from './auth.js';
+import {
+  cleanupExpiredAuthRecords,
+  handleAdminAuditLogs,
+  handleAdminDeleteUser,
+  handleAdminListUsers,
+  handleAdminRevokeUserSessions,
+  handleAdminSetUserStatus,
+  recordAuditLog,
+} from './admin.js';
 import {
   handleDeletePasskey,
   handleListPasskeys,
@@ -454,6 +470,7 @@ async function runScheduledRefresh(cron, env) {
     return;
   }
   await ensureSchema(env);
+  await cleanupExpiredAuthRecords(env);
   const summary = await refreshActiveRecommendations(env, markets);
   console.log(
     JSON.stringify({
@@ -529,6 +546,14 @@ export default {
       if (path === '/api/auth/forgot-password' && method === 'POST') return handleForgotPassword(request, env);
       if (path === '/api/auth/reset-status' && method === 'GET') return handleResetStatus(request, env);
       if (path === '/api/auth/reset-password' && method === 'POST') return handleResetPassword(request, env);
+      if (path === '/api/auth/verify-email' && method === 'GET') return handleVerifyEmail(request, env);
+      if (path === '/api/auth/resend-verification' && method === 'POST') return handleResendVerification(request, user, env);
+
+      // Self-service account privacy & security endpoints (GDPR / DPDP / CCPA)
+      if (path === '/api/account/password' && method === 'POST') return handleChangePassword(request, user, env);
+      if (path === '/api/account/export' && method === 'GET') return handleExportAccountData(user, env);
+      if (path === '/api/account/sessions/revoke-all' && method === 'POST') return handleRevokeAllSessions(request, user, env);
+      if (path === '/api/account' && method === 'DELETE') return handleDeleteAccount(request, user, env);
 
       // Passwordless Magic Link / 6-digit Email OTP endpoints
       if (path === '/api/auth/email-otp/request' && method === 'POST') return handleEmailOtpRequest(request, env);
@@ -599,18 +624,48 @@ export default {
 
       if (path === '/api/admin/recommendations' && method === 'POST') {
         if (!user || !user.is_admin) return json({ error: 'Not authorised' }, 403);
-        return handleAdminSave(request, env);
+        const res = await handleAdminSave(request, env);
+        if (res.ok) {
+          await recordAuditLog(env, { actorUserId: user.id, actorEmail: user.email, action: 'admin.recommendation_saved', targetType: 'recommendation', details: 'Saved recommendation' });
+        }
+        return res;
       }
 
       if (path === '/api/admin/refresh' && method === 'POST') {
         if (!user || !user.is_admin) return json({ error: 'Not authorised' }, 403);
-        return handleRefreshAll(env);
+        const res = await handleRefreshAll(env);
+        await recordAuditLog(env, { actorUserId: user.id, actorEmail: user.email, action: 'admin.refresh_all', targetType: 'recommendation', details: 'Manual market refresh' });
+        return res;
       }
 
       const actionMatch = path.match(/^\/api\/admin\/recommendations\/([^/]+)\/action$/);
       if (actionMatch && method === 'POST') {
         if (!user || !user.is_admin) return json({ error: 'Not authorised' }, 403);
-        return handleAdminAction(decodeURIComponent(actionMatch[1]), request, env);
+        const targetId = decodeURIComponent(actionMatch[1]);
+        const res = await handleAdminAction(targetId, request, env);
+        if (res.ok) {
+          await recordAuditLog(env, { actorUserId: user.id, actorEmail: user.email, action: 'admin.recommendation_action', targetType: 'recommendation', targetId, details: 'Recommendation updated/closed/deleted' });
+        }
+        return res;
+      }
+
+      if (path === '/api/admin/users' && method === 'GET') {
+        return handleAdminListUsers(user, env);
+      }
+      const userStatusMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
+      if (userStatusMatch && method === 'POST') {
+        return handleAdminSetUserStatus(decodeURIComponent(userStatusMatch[1]), request, user, env);
+      }
+      const userRevokeMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/revoke-sessions$/);
+      if (userRevokeMatch && method === 'POST') {
+        return handleAdminRevokeUserSessions(decodeURIComponent(userRevokeMatch[1]), user, env);
+      }
+      const userDelMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+      if (userDelMatch && method === 'DELETE') {
+        return handleAdminDeleteUser(decodeURIComponent(userDelMatch[1]), user, env);
+      }
+      if (path === '/api/admin/audit-logs' && method === 'GET') {
+        return handleAdminAuditLogs(user, env);
       }
 
       return json({ error: 'API route not found' }, 404);
@@ -618,7 +673,8 @@ export default {
 
     // Serve built React SPA assets via Cloudflare Workers Static Assets binding.
     if (env && env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      return applyHtmlSecurityHeaders(assetRes);
     }
 
     return new Response('Static assets binding ASSETS is not configured.', { status: 500 });

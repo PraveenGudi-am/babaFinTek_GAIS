@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Plus, RefreshCw, X } from 'lucide-react';
+import { Plus, RefreshCw, Shield, TrendingUp, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useToast } from '../context/ToastContext';
+import { AdminUsersPanel } from '../components/AdminUsersPanel';
 import {
   addMonthsToIso,
   formatDate,
@@ -74,6 +75,7 @@ function recToForm(rec: Recommendation): RecommendationInput {
 
 export function AdminPage() {
   const toast = useToast();
+  const [adminTab, setAdminTab] = useState<'ideas' | 'users'>('ideas');
   const [active, setActive] = useState<Recommendation[]>([]);
   const [history, setHistory] = useState<Recommendation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -275,6 +277,38 @@ export function AdminPage() {
         </div>
       </div>
 
+      {/* Tab switcher */}
+      <div className="mt-6 flex items-center gap-2 border-b border-line pb-3">
+        <button
+          type="button"
+          onClick={() => setAdminTab('ideas')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            adminTab === 'ideas'
+              ? 'bg-accent text-white'
+              : 'border border-line bg-surface text-muted hover:text-ink hover:bg-surface-alt'
+          }`}
+        >
+          <TrendingUp className="w-3.5 h-3.5" />
+          <span>Ideas &amp; prices</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdminTab('users')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            adminTab === 'users'
+              ? 'bg-accent text-white'
+              : 'border border-line bg-surface text-muted hover:text-ink hover:bg-surface-alt'
+          }`}
+        >
+          <Shield className="w-3.5 h-3.5" />
+          <span>Users &amp; audit</span>
+        </button>
+      </div>
+
+      {adminTab === 'users' ? (
+        <AdminUsersPanel />
+      ) : (
+        <>
       {loadError && (
         <div className="mt-6 rounded-md border border-down/30 bg-down-soft px-4 py-3 text-sm text-ink">
           {loadError}
@@ -567,6 +601,8 @@ export function AdminPage() {
           )}
         </div>
       </section>
+        </>
+      )}
 
       {/* Add / Edit Recommendation Modal */}
       {formOpen && (

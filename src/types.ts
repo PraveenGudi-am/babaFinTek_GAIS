@@ -5,6 +5,38 @@ export type User = {
   provider: string;
   is_admin: boolean;
   role: 'admin' | 'member' | 'advisor' | 'client';
+  email_verified?: boolean;
+  status?: 'active' | 'suspended';
+  created_at?: string | null;
+  consent_at?: string | null;
+  consent_version?: string | null;
+};
+
+export type AdminUserRecord = {
+  id: string;
+  email: string;
+  name: string;
+  provider: string;
+  is_admin: boolean;
+  role: string;
+  email_verified: boolean;
+  status: 'active' | 'suspended';
+  created_at: string | null;
+  consent_at: string | null;
+  consent_version: string | null;
+  active_sessions: number;
+  passkeys_count: number;
+};
+
+export type AuditLogEntry = {
+  id: string;
+  actor_user_id: string | null;
+  actor_email: string;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: string | null;
+  created_at: string;
 };
 
 export type Recommendation = {

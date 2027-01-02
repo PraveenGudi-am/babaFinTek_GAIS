@@ -16,7 +16,12 @@ type AuthContextValue = {
   refresh: () => Promise<void>;
   setSessionUser: (user: User | null) => void;
   login: (email: string, password: string) => Promise<User>;
-  signup: (name: string, email: string, password: string, turnstileToken?: string) => Promise<User>;
+  signup: (
+    name: string,
+    email: string,
+    password: string,
+    options?: { turnstileToken?: string; acceptedTerms?: boolean; confirmedAdult?: boolean }
+  ) => Promise<{ user: User; previewVerifyUrl?: string }>;
   previewLogin: (role: 'admin' | 'member') => Promise<User>;
   logout: () => Promise<void>;
 };
@@ -68,10 +73,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   };
 
-  const signup = async (name: string, email: string, password: string, turnstileToken?: string) => {
-    const res = await api.signup(name, email, password, turnstileToken);
+  const signup = async (
+    name: string,
+    email: string,
+    password: string,
+    options?: { turnstileToken?: string; acceptedTerms?: boolean; confirmedAdult?: boolean }
+  ) => {
+    const res = await api.signup(name, email, password, options);
     setUser(res.user);
-    return res.user;
+    return res;
   };
 
   const previewLogin = async (role: 'admin' | 'member') => {

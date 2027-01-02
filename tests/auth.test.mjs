@@ -52,6 +52,8 @@ function createMockDb() {
     sessions: new Map(),
     password_resets: new Map(),
     email_otps: new Map(),
+    email_verifications: new Map(),
+    audit_logs: new Map(),
     passkeys: new Map(),
     webauthn_challenges: new Map(),
   };
@@ -91,7 +93,7 @@ function createMockDb() {
           const u = tables.users.get(args[0]);
           return u ? { ...u } : null;
         }
-        if (norm.startsWith('SELECT u.id, u.email, u.name, u.provider, u.is_admin, u.role, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?')) {
+        if (norm.startsWith('SELECT u.id, u.email, u.name, u.provider, u.is_admin, u.role, u.email_verified, u.status, u.created_at, u.consent_at, u.consent_version, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?') || norm.startsWith('SELECT u.id, u.email, u.name, u.provider, u.is_admin, u.role, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?')) {
           const s = tables.sessions.get(args[0]);
           if (!s) return null;
           const u = tables.users.get(s.user_id);
@@ -133,13 +135,56 @@ function createMockDb() {
       },
       async run() {
         if (norm.startsWith('INSERT INTO users (')) {
-          const [id, email, name, password_hash, provider, is_admin, role, created_at] = args;
-          tables.users.set(id, { id, email, name, password_hash, provider, is_admin, role, created_at, password_updated_at: null });
+          const [id, email, name, password_hash, provider, is_admin, role, created_at, email_verified, status, consent_at, consent_version, adult_confirmed_at] = args;
+          tables.users.set(id, {
+            id,
+            email,
+            name,
+            password_hash,
+            provider,
+            is_admin,
+            role,
+            created_at,
+            password_updated_at: null,
+            email_verified: email_verified ?? 1,
+            status: status || 'active',
+            consent_at: consent_at || null,
+            consent_version: consent_version || null,
+            adult_confirmed_at: adult_confirmed_at || null,
+          });
           return { success: true };
         }
         if (norm.startsWith('UPDATE users SET is_admin = 1, role = ? WHERE id = ?')) {
           const u = tables.users.get(args[1]);
           if (u) { u.is_admin = 1; u.role = args[0]; }
+          return { success: true };
+        }
+        if (norm.startsWith('UPDATE users SET is_admin = ?, role = ? WHERE id = ?')) {
+          const u = tables.users.get(args[2]);
+          if (u) { u.is_admin = args[0]; u.role = args[1]; }
+          return { success: true };
+        }
+        if (norm.startsWith('UPDATE users SET email_verified = 1, is_admin = ?, role = ? WHERE id = ?')) {
+          const u = tables.users.get(args[2]);
+          if (u) { u.email_verified = 1; u.is_admin = args[0]; u.role = args[1]; }
+          return { success: true };
+        }
+        if (norm.startsWith('DELETE FROM email_verifications WHERE expires_at <= ?')) {
+          for (const [k, r] of tables.email_verifications.entries()) if (r.expires_at <= args[0]) tables.email_verifications.delete(k);
+          return { success: true };
+        }
+        if (norm.startsWith('UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL')) {
+          for (const r of tables.email_verifications.values()) if (r.user_id === args[1] && !r.used_at) r.used_at = args[0];
+          return { success: true };
+        }
+        if (norm.startsWith('INSERT INTO email_verifications (')) {
+          const [id, user_id, email, token_hash, expires_at, created_at] = args;
+          tables.email_verifications.set(id, { id, user_id, email, token_hash, expires_at, used_at: null, created_at });
+          return { success: true };
+        }
+        if (norm.startsWith('INSERT INTO audit_logs (')) {
+          const [id, actor_user_id, actor_email, action, target_type, target_id, details, created_at] = args;
+          tables.audit_logs.set(id, { id, actor_user_id, actor_email, action, target_type, target_id, details, created_at });
           return { success: true };
         }
         if (norm.startsWith('UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?')) {
@@ -519,7 +564,7 @@ describe('Password reset & OAuth configuration guards', () => {
     let captured = null;
     globalThis.fetch = async (_u, init) => { captured = JSON.parse(init.body); return new Response('{}', { status: 201 }); };
     const env = { DB: db, RESEND_API_KEY: 're_1', APP_URL: 'https://babafintek.com' };
-    await handleSignup(makeRequest('https://babafintek.com/api/auth/signup', { body: { name: 'U', email: 'u@gmx.de', password: 'OldPassword#1' } }), env);
+    await handleSignup(makeRequest('https://babafintek.com/api/auth/signup', { body: { name: 'U', email: 'u@gmx.de', password: 'OldPassword#1', acceptedTerms: true, confirmedAdult: true } }), env);
     const user = [...db.tables.users.values()][0];
     const sid = await createSession(env, user.id);
 

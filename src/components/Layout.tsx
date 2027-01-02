@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { Fingerprint, Menu, Moon, Sun, X } from 'lucide-react';
+import { Fingerprint, Mail, Menu, Moon, Shield, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { PasskeyManagerModal } from './PasskeyManagerModal';
+import { useToast } from '../context/ToastContext';
+import { ApiError, api } from '../lib/api';
+import { AccountModal } from './AccountModal';
 import { BrandLogo } from './BrandLogo';
 
 export type RoutePath =
@@ -15,7 +17,11 @@ export type RoutePath =
   | '/signup'
   | '/forgot-password'
   | '/reset-password'
-  | '/magic-login';
+  | '/magic-login'
+  | '/verify-email'
+  | '/privacy'
+  | '/terms'
+  | '/imprint';
 
 type LayoutProps = {
   currentPath: string;
@@ -24,10 +30,31 @@ type LayoutProps = {
 };
 
 export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
-  const { user, logout } = useAuth();
+  const { user, logout, refresh } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const toast = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [passkeysOpen, setPasskeysOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountTab, setAccountTab] = useState<'account' | 'password' | 'passkeys'>('account');
+  const [resendingVerify, setResendingVerify] = useState(false);
+
+  const openAccount = (tab: 'account' | 'password' | 'passkeys') => {
+    setAccountTab(tab);
+    setAccountOpen(true);
+  };
+
+  const handleResendVerify = async () => {
+    setResendingVerify(true);
+    try {
+      const res = await api.resendVerification();
+      toast.push(res.message, 'ok');
+      await refresh();
+    } catch (err) {
+      toast.push(err instanceof ApiError ? err.message : 'Could not resend verification email.', 'err');
+    } finally {
+      setResendingVerify(false);
+    }
+  };
 
   const navLinks: { label: string; path: RoutePath; show: boolean }[] = [
     { label: 'Home', path: '/', show: true },
@@ -188,6 +215,25 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
         )}
       </header>
 
+      {user && user.email_verified === false && currentPath !== '/verify-email' && (
+        <div className="border-b border-warn/35 bg-warn-soft">
+          <div className="max-w-7xl mx-auto px-5 md:px-8 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-ink">
+            <span className="inline-flex items-center gap-2">
+              <Mail className="w-3.5 h-3.5 text-warn shrink-0" />
+              <span>Please verify your email address ({user.email}) to secure your account.</span>
+            </span>
+            <button
+              type="button"
+              disabled={resendingVerify}
+              onClick={() => void handleResendVerify()}
+              className="self-start sm:self-auto px-3 py-1 font-medium rounded border border-line bg-surface hover:bg-surface-alt text-ink cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {resendingVerify ? 'Sending...' : 'Resend verification email'}
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="flex-1">{children}</main>
 
       <footer className="border-t border-line bg-surface mt-16">
@@ -240,7 +286,15 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPasskeysOpen(true)}
+                      onClick={() => openAccount('account')}
+                      className="inline-flex items-center gap-1.5 hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>Account</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAccount('passkeys')}
                       className="inline-flex items-center gap-1.5 hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Fingerprint className="w-3.5 h-3.5" />
@@ -248,6 +302,27 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={() => handleLink('/privacy')}
+                  className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Privacy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLink('/terms')}
+                  className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Terms
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLink('/imprint')}
+                  className="hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Impressum
+                </button>
               </div>
 
               <button
@@ -285,7 +360,12 @@ export function Layout({ currentPath, onNavigate, children }: LayoutProps) {
         </div>
       </footer>
 
-      <PasskeyManagerModal open={passkeysOpen} onClose={() => setPasskeysOpen(false)} />
+      <AccountModal
+        open={accountOpen}
+        initialTab={accountTab}
+        onClose={() => setAccountOpen(false)}
+        onDeleted={() => onNavigate('/')}
+      />
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { RecommendationsPage } from './pages/RecommendationsPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { ChecklistPage } from './pages/ChecklistPage';
 import { AdminPage } from './pages/AdminPage';
+import { LegalPage } from './pages/LegalPage';
 
 function normalizePath(raw: string): RoutePath {
   const clean = raw.replace(/\/+$/, '') || '/';
@@ -23,7 +24,11 @@ function normalizePath(raw: string): RoutePath {
     clean === '/signup' ||
     clean === '/forgot-password' ||
     clean === '/reset-password' ||
-    clean === '/magic-login'
+    clean === '/magic-login' ||
+    clean === '/verify-email' ||
+    clean === '/privacy' ||
+    clean === '/terms' ||
+    clean === '/imprint'
   ) {
     return clean;
   }
@@ -109,6 +114,14 @@ function AppRouter() {
     content = <AuthPage mode="reset" resetToken={tokenParam} onNavigate={navigate} />;
   } else if (path === '/magic-login') {
     content = <AuthPage mode="magic" magicToken={tokenParam} onNavigate={navigate} />;
+  } else if (path === '/verify-email') {
+    content = <AuthPage mode="verify" verifyToken={tokenParam} onNavigate={navigate} />;
+  } else if (path === '/privacy') {
+    content = <LegalPage doc="privacy" onNavigate={navigate} />;
+  } else if (path === '/terms') {
+    content = <LegalPage doc="terms" onNavigate={navigate} />;
+  } else if (path === '/imprint') {
+    content = <LegalPage doc="imprint" onNavigate={navigate} />;
   } else if (path === '/login') {
     content = user ? (
       <RecommendationsPage />

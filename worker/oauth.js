@@ -1,4 +1,5 @@
 import {
+  CONSENT_VERSION,
   SESSION_DAYS,
   b64url,
   b64urlDecode,
@@ -56,7 +57,7 @@ async function generateAppleClientSecret(env) {
   return `${signingInput}.${b64url(new Uint8Array(signature))}`;
 }
 
-async function verifyAppleIdToken(idToken, expectedClientId) {
+async function verifyAppleIdToken(idToken, expectedClientId, expectedNonce) {
   const parts = String(idToken || '').split('.');
   if (parts.length !== 3) return null;
 
@@ -86,6 +87,7 @@ async function verifyAppleIdToken(idToken, expectedClientId) {
   if (payload.iss !== 'https://appleid.apple.com') return null;
   if (payload.aud !== expectedClientId) return null;
   if (typeof payload.exp !== 'number' || payload.exp <= now) return null;
+  if (expectedNonce && !timingSafeEqualStr(String(payload.nonce || ''), expectedNonce)) return null;
 
   const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
   if (!payload.email || !emailVerified) return null;
@@ -96,24 +98,27 @@ async function upsertOAuthUser(env, { email, name, provider }) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanName = String(name || '').trim().slice(0, 120);
   const admin = isAdminEmail(env, cleanEmail) ? 1 : 0;
+  const nowIso = new Date().toISOString();
 
   let user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(cleanEmail).first();
   if (!user) {
     const id = newId();
     await env.DB.prepare(
-      'INSERT INTO users (id, email, name, password_hash, provider, is_admin, role, created_at) VALUES (?,?,?,?,?,?,?,?)'
+      'INSERT INTO users (id, email, name, password_hash, provider, is_admin, role, created_at, email_verified, status, consent_at, consent_version, adult_confirmed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'
     )
-      .bind(id, cleanEmail, cleanName, null, provider, admin, admin ? 'admin' : 'member', new Date().toISOString())
+      .bind(id, cleanEmail, cleanName, null, provider, admin, admin ? 'admin' : 'member', nowIso, 1, 'active', nowIso, CONSENT_VERSION, nowIso)
       .run();
-    return id;
+    return { id, suspended: false };
   }
 
-  if (admin && !Number(user.is_admin)) {
-    await env.DB.prepare('UPDATE users SET is_admin = 1, role = ? WHERE id = ?')
-      .bind('admin', user.id)
-      .run();
+  if ((user.status || 'active') === 'suspended') {
+    return { id: user.id, suspended: true };
   }
-  return user.id;
+
+  await env.DB.prepare('UPDATE users SET email_verified = 1, is_admin = ?, role = ? WHERE id = ?')
+    .bind(admin, admin ? 'admin' : 'member', user.id)
+    .run();
+  return { id: user.id, suspended: false };
 }
 
 export function isMicrosoftEnabled(env) {
@@ -204,19 +209,23 @@ export async function handleMicrosoftCallback(request, env) {
       return clearCookies(redirect('/login?err=' + encodeURIComponent('Could not read Microsoft profile.')));
     }
     const profile = await infoRes.json();
-    const email = String(profile.email || profile.preferred_username || '').trim().toLowerCase();
-    if (!email || !email.includes('@')) {
+    const emailVerified = profile.email_verified === true || profile.email_verified === 'true';
+    const email = String(profile.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@') || !emailVerified) {
       return clearCookies(
-        redirect('/login?err=' + encodeURIComponent('Your Microsoft account did not share a valid email address.'))
+        redirect('/login?err=' + encodeURIComponent('Your Microsoft account must have a verified email address to sign in.'))
       );
     }
 
-    const userId = await upsertOAuthUser(env, {
+    const result = await upsertOAuthUser(env, {
       email,
       name: String(profile.name || '').trim(),
       provider: 'microsoft',
     });
-    const sid = await createSession(env, userId);
+    if (result.suspended) {
+      return clearCookies(redirect('/login?err=' + encodeURIComponent('This account has been suspended.')));
+    }
+    const sid = await createSession(env, result.id);
     const isHttps = url.protocol === 'https:';
     const headers = new Headers({ Location: '/recommendations' });
     headers.append('Set-Cookie', sessionCookie(sid, SESSION_DAYS * 86400, isHttps));
@@ -234,6 +243,7 @@ export async function handleAppleStart(request, env) {
   }
   const origin = resolveAppOrigin(request, env);
   const state = newToken();
+  const nonce = newToken();
   const authUrl =
     'https://appleid.apple.com/auth/authorize?' +
     new URLSearchParams({
@@ -243,23 +253,29 @@ export async function handleAppleStart(request, env) {
       response_mode: 'form_post',
       scope: 'name email',
       state,
+      nonce,
     }).toString();
 
   // SameSite=None is required because Apple posts the callback cross-site (form_post).
-  return redirect(authUrl, {
-    'Set-Cookie': `bf_apple_state=${state}; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=600`,
-  });
+  const headers = new Headers({ Location: authUrl });
+  headers.append('Set-Cookie', `bf_apple_state=${state}; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=600`);
+  headers.append('Set-Cookie', `bf_apple_nonce=${nonce}; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=600`);
+  return new Response(null, { status: 302, headers });
 }
 
 export async function handleAppleCallback(request, env) {
   const url = new URL(request.url);
   const cookies = parseCookies(request);
-  const clearAppleState = 'bf_apple_state=; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=0';
+  const clearAppleCookies = (res) => {
+    res.headers.append('Set-Cookie', 'bf_apple_state=; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=0');
+    res.headers.append('Set-Cookie', 'bf_apple_nonce=; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=0');
+    return res;
+  };
 
   if (!isAppleEnabled(env)) {
-    return redirect('/login?err=' + encodeURIComponent('Apple sign-in is not configured yet.'), {
-      'Set-Cookie': clearAppleState,
-    });
+    return clearAppleCookies(
+      redirect('/login?err=' + encodeURIComponent('Apple sign-in is not configured yet.'))
+    );
   }
 
   const body = await readBody(request);
@@ -275,10 +291,10 @@ export async function handleAppleCallback(request, env) {
     }
   }
 
-  if (!code || !state || !cookies.bf_apple_state || !timingSafeEqualStr(cookies.bf_apple_state, state)) {
-    return redirect('/login?err=' + encodeURIComponent('Apple sign-in could not be verified. Please try again.'), {
-      'Set-Cookie': clearAppleState,
-    });
+  if (!code || !state || !cookies.bf_apple_state || !timingSafeEqualStr(cookies.bf_apple_state, state) || !cookies.bf_apple_nonce) {
+    return clearAppleCookies(
+      redirect('/login?err=' + encodeURIComponent('Apple sign-in could not be verified. Please try again.'))
+    );
   }
 
   try {
@@ -296,33 +312,31 @@ export async function handleAppleCallback(request, env) {
       }),
     });
     if (!tokenRes.ok) {
-      return redirect('/login?err=' + encodeURIComponent('Apple token exchange failed.'), {
-        'Set-Cookie': clearAppleState,
-      });
+      return clearAppleCookies(redirect('/login?err=' + encodeURIComponent('Apple token exchange failed.')));
     }
     const tokenData = await tokenRes.json();
-    const verifiedClaims = await verifyAppleIdToken(tokenData.id_token, env.APPLE_CLIENT_ID);
+    const verifiedClaims = await verifyAppleIdToken(tokenData.id_token, env.APPLE_CLIENT_ID, cookies.bf_apple_nonce);
     if (!verifiedClaims) {
-      return redirect('/login?err=' + encodeURIComponent('Apple identity token could not be verified.'), {
-        'Set-Cookie': clearAppleState,
-      });
+      return clearAppleCookies(redirect('/login?err=' + encodeURIComponent('Apple identity token could not be verified.')));
     }
 
-    const userId = await upsertOAuthUser(env, {
+    const result = await upsertOAuthUser(env, {
       email: verifiedClaims.email,
       name: suppliedName,
       provider: 'apple',
     });
-    const sid = await createSession(env, userId);
+    if (result.suspended) {
+      return clearAppleCookies(redirect('/login?err=' + encodeURIComponent('This account has been suspended.')));
+    }
+    const sid = await createSession(env, result.id);
     const isHttps = url.protocol === 'https:';
     const headers = new Headers({ Location: '/recommendations' });
     headers.append('Set-Cookie', sessionCookie(sid, SESSION_DAYS * 86400, isHttps));
-    headers.append('Set-Cookie', clearAppleState);
+    headers.append('Set-Cookie', 'bf_apple_state=; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=0');
+    headers.append('Set-Cookie', 'bf_apple_nonce=; Path=/auth/apple/callback; HttpOnly; Secure; SameSite=None; Max-Age=0');
     return new Response(null, { status: 302, headers });
   } catch {
-    return redirect('/login?err=' + encodeURIComponent('Apple sign-in failed unexpectedly.'), {
-      'Set-Cookie': clearAppleState,
-    });
+    return clearAppleCookies(redirect('/login?err=' + encodeURIComponent('Apple sign-in failed unexpectedly.')));
   }
 }
 

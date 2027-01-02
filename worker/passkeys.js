@@ -423,18 +423,23 @@ export async function handlePasskeyLoginVerify(request, env) {
     return json({ error: 'Account not found.' }, 401);
   }
 
-  let isAdmin = Number(userRow.is_admin) === 1;
-  if (!isAdmin && isAdminEmail(env, userRow.email)) {
-    isAdmin = true;
-    await env.DB.prepare('UPDATE users SET is_admin = 1, role = ? WHERE id = ?')
-      .bind('admin', userRow.id)
+  if ((userRow.status || 'active') === 'suspended') {
+    return json({ error: 'This account has been suspended. Please contact support.' }, 403);
+  }
+
+  const isVerified = userRow.email_verified === undefined || userRow.email_verified === null ? true : Number(userRow.email_verified) === 1;
+  let isAdmin = isVerified && isAdminEmail(env, userRow.email);
+  let role = isAdmin ? 'admin' : 'member';
+  if (Number(userRow.is_admin) !== (isAdmin ? 1 : 0)) {
+    await env.DB.prepare('UPDATE users SET is_admin = ?, role = ? WHERE id = ?')
+      .bind(isAdmin ? 1 : 0, role, userRow.id)
       .run();
   }
 
   const token = await createSession(env, userRow.id);
   const isHttps = new URL(request.url).protocol === 'https:';
   return json(
-    { user: serializeUser({ ...userRow, is_admin: isAdmin ? 1 : 0 }) },
+    { user: serializeUser({ ...userRow, is_admin: isAdmin ? 1 : 0, role }) },
     200,
     { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, isHttps) }
   );
